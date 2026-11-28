@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Not a PDF</title>
+  </head>
+  <body>
+    <script>
+      window.__uploadAllowlistRan = true;
+    </script>
+    <p>This file is HTML saved with a .pdf extension. It must never be executed by the app.</p>
+  </body>
+</html>

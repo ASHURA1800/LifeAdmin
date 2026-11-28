@@ -1,0 +1,161 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ---------------------------------------------------------------------------
+   LifeAdmin design tokens — single source of truth for both themes.
+   Values are RGB triples consumed by tailwind.config.js.
+   --------------------------------------------------------------------------- */
+@layer base {
+  :root {
+    --canvas: 250 250 249;
+    --surface: 255 255 255;
+    --elevated: 255 255 255;
+    --line: 231 229 228;
+    --line-strong: 214 211 209;
+    --ink: 28 25 23;
+    --muted: 87 83 78;
+    --faint: 120 113 108;
+
+    --brand: 79 70 200;
+    --brand-hover: 67 56 202;
+    --brand-soft: 238 237 253;
+
+    --success: 5 122 85;
+    --success-soft: 226 246 238;
+    --warning: 161 98 7;
+    --warning-soft: 253 244 213;
+    --danger: 185 28 45;
+    --danger-soft: 254 232 234;
+    --info: 3 105 161;
+    --info-soft: 230 244 253;
+
+    --focus-ring: 79 70 200;
+    color-scheme: light;
+  }
+
+  .dark {
+    --canvas: 20 20 22;
+    --surface: 27 27 30;
+    --elevated: 34 34 38;
+    --line: 45 45 50;
+    --line-strong: 63 63 70;
+    --ink: 244 244 245;
+    --muted: 168 168 176;
+    --faint: 140 140 150;
+
+    --brand: 129 122 255;
+    --brand-hover: 150 144 255;
+    --brand-soft: 42 40 74;
+
+    --success: 74 222 160;
+    --success-soft: 16 48 38;
+    --warning: 251 191 36;
+    --warning-soft: 53 42 14;
+    --danger: 251 113 133;
+    --danger-soft: 58 22 30;
+    --info: 125 200 250;
+    --info-soft: 16 42 56;
+
+    --focus-ring: 129 122 255;
+    color-scheme: dark;
+  }
+
+  * {
+    border-color: rgb(var(--line));
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    @apply bg-canvas text-ink font-sans text-base antialiased;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    overscroll-behavior: none;
+  }
+
+  /* Visible, consistent focus for keyboard users only (WCAG 2.4.7 / 2.4.11). */
+  :focus-visible {
+    outline: 2px solid rgb(var(--focus-ring));
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+
+  ::selection {
+    background: rgb(var(--brand) / 0.22);
+  }
+
+  h1, h2, h3, h4 {
+    @apply text-ink font-semibold tracking-[-0.015em];
+  }
+
+  input, textarea, select, button {
+    font: inherit;
+    color: inherit;
+  }
+
+  /* Slim, unobtrusive scrollbars. */
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb {
+    background: rgb(var(--line-strong));
+    border-radius: 99px;
+    border: 3px solid rgb(var(--canvas));
+  }
+  ::-webkit-scrollbar-thumb:hover { background: rgb(var(--faint)); }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@layer components {
+  .card {
+    @apply rounded-lg border border-line bg-surface shadow-card;
+  }
+
+  .field-label {
+    @apply mb-1.5 block text-sm font-medium text-ink;
+  }
+
+  .field-hint {
+    @apply mt-1.5 text-xs text-faint;
+  }
+
+  /* Mobile safe areas for iOS/Android. */
+  .safe-b {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .safe-t {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+
+  .no-scrollbar::-webkit-scrollbar { display: none; }
+  .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+}
+
+@layer utilities {
+  .animate-rise {
+    animation: rise 160ms ease-out;
+  }
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(4px); }
+    to { opacity: 1; transform: none; }
+  }
+  .animate-in {
+    animation: fadein 140ms ease-out;
+  }
+  @keyframes fadein {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+}
