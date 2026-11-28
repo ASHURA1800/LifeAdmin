@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+
+permissions:
+  contents: read
+
+# A long suite per push is wasteful: supersede an in-flight run for the same branch.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The QA runner starts its own headless browser from this binary.
+  CHROME_BIN: google-chrome
+  # dist/ is built in its own step above, so the production harnesses reuse it instead of rebuilding.
+  QA_SKIP_BUILD: "1"
+
+jobs:
+  verify:
+    name: Typecheck, build and QA suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck
+        run: bun run typecheck
+
+      - name: Build
+        run: bun run build
+
+      # The end-to-end harnesses need the app on 127.0.0.1:5273. The server is started in this step
+      # so the suite and the server share a process tree and both are gone when the step ends.
+      - name: End-to-end QA suite
+        run: |
+          bun run dev -- --host 127.0.0.1 --port 5273 > /tmp/la-dev.log 2>&1 &
+          DEV_PID=$!
+          trap 'kill "$DEV_PID" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 60); do
+            curl -fsS -o /dev/null http://127.0.0.1:5273/ && break
+            sleep 1
+          done
+          if ! curl -fsS -o /dev/null http://127.0.0.1:5273/; then
+            echo "The dev server did not start:" >&2
+            cat /tmp/la-dev.log >&2
+            exit 1
+          fi
+          bun scripts/qa/run-all.mjs
+
+      - name: Upload QA screenshots and browser log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-evidence
+          path: |
+            /tmp/*.png
+            /tmp/la-qa-chromium.log
+          if-no-files-found: ignore
+          retention-days: 7

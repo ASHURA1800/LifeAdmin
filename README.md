@@ -139,3 +139,7 @@ Not verified: Windows, macOS, Android and iOS builds; background notification de
 ## Privacy summary
 
 No account. No cloud. No analytics. No ads. No automatic payments or cancellations. No file execution. No uploads without your explicit action. Delete everything at any time from Settings → Delete all data.
+
+## Licence
+
+LifeAdmin is source-available under the [Functional Source License 1.1, MIT Future License](LICENSE) (FSL-1.1-MIT). You may use, copy, modify and redistribute it for any purpose except shipping a competing product or service; each release converts to the plain MIT licence on its second anniversary, irrevocably. Contributions are accepted under the same terms — see [CONTRIBUTING.md](CONTRIBUTING.md).

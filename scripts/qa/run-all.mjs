@@ -136,6 +136,8 @@ async function startBrowser(port) {
   const log = await fs.open(CHROMIUM_LOG, "w");
   const args = [
     "--headless=new",
+    // CI containers ship a small /dev/shm; without this Chromium crashes on the larger downloads.
+    "--disable-dev-shm-usage",
     "--remote-debugging-address=127.0.0.1",
     `--remote-debugging-port=${port}`,
     `--user-data-dir=${profile}`,
