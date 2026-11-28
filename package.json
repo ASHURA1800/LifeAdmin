@@ -8,6 +8,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
+    "test:unit": "bun test scripts/unit",
     "preview": "vite preview",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
