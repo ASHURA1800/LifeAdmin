@@ -26,9 +26,10 @@ export function money(cents: number, currency = "USD"): string {
 export function parseAmountToCents(input: string): number | null {
   const cleaned = input.replace(/[^0-9.,-]/g, "");
   if (!cleaned) return null;
-  // Treat the final separator as a decimal point when it has 1-2 trailing digits.
-  const normalized = /[.,]\d{1,2}$/.test(cleaned)
-    ? cleaned.replace(/[.,](?=\d{1,2}$)/, ".").replace(/[.,]/g, "")
+  // A trailing separator with 1-2 digits is the decimal point; any earlier one groups thousands.
+  const decimal = cleaned.match(/^(.*)[.,](\d{1,2})$/);
+  const normalized = decimal
+    ? `${decimal[1].replace(/[.,]/g, "")}.${decimal[2]}`
     : cleaned.replace(/[.,]/g, "");
   const value = Number.parseFloat(normalized);
   return Number.isFinite(value) ? Math.round(value * 100) : null;
