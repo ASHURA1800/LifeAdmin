@@ -1,5 +1,6 @@
 import {
   Bell,
+  Calculator,
   Check,
   CloudOff,
   Database,
@@ -35,6 +36,7 @@ import {
   DisableEncryptionDialog,
   EnableEncryptionDialog,
 } from "../components/SecurityDialogs";
+import { AmountReviewDialog } from "../components/AmountReviewDialog";
 import { CURRENCIES, formatBytes, humanDate } from "../lib/format";
 import { backupFileName, MAX_BACKUP_BYTES, parseBackupFile, type BackupEnvelope } from "../lib/archive";
 import { downloadBlob, readTextFile } from "../lib/files";
@@ -54,6 +56,7 @@ export function Settings() {
   const [encryptOpen, setEncryptOpen] = useState(false);
   const [changeOpen, setChangeOpen] = useState(false);
   const [removeOpen, setRemoveOpen] = useState(false);
+  const [amountReviewOpen, setAmountReviewOpen] = useState(false);
   const [permission, setPermission] = useState(notificationPermission());
 
   useEffect(() => {
@@ -90,6 +93,10 @@ export function Settings() {
     );
     store.toast(sent ? "Test notification sent." : "Notifications are not available.", sent ? "success" : "error");
   };
+
+  const amountCandidates = state.amountCandidates.filter(
+    (candidate) => !state.dismissedAmounts.includes(candidate.key),
+  );
 
   const platform = detectPlatform();
 
@@ -219,6 +226,37 @@ export function Settings() {
               OCR runs on this device using a bundled model (about 22 MB). It is loaded only when you scan,
               never in the background.
             </p>
+          </div>
+        </Section>
+
+        <Section title="Amounts" description="One-time check for records saved before the decimal fix">
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="flex items-center gap-2 text-sm font-medium">
+                  <Calculator className="size-4 text-muted" /> Review saved amounts
+                </p>
+                <p className="mt-0.5 text-xs leading-5 text-faint">
+                  Earlier versions stored an amount typed with cents 100 times too large — 42.50 became
+                  4,250.00. Amounts ending in .00 are listed so you can accept the divided value or keep it.
+                </p>
+              </div>
+              {amountCandidates.length > 0 ? (
+                <Badge tone="warning">
+                  {amountCandidates.length} to review
+                </Badge>
+              ) : (
+                <Badge tone="success">Nothing flagged</Badge>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button onClick={() => setAmountReviewOpen(true)}>
+                <Calculator className="size-4" /> Review amounts
+              </Button>
+              <span className="text-2xs text-faint">
+                Nothing changes until you accept a row.
+              </span>
+            </div>
           </div>
         </Section>
 
@@ -371,6 +409,7 @@ export function Settings() {
         </Section>
       </div>
 
+      <AmountReviewDialog open={amountReviewOpen} onClose={() => setAmountReviewOpen(false)} />
       <ExportDialog open={exportOpen} onClose={() => setExportOpen(false)} />
       <ImportDialog open={importOpen} onClose={() => setImportOpen(false)} />
       <EnableEncryptionDialog open={encryptOpen} onClose={() => setEncryptOpen(false)} />

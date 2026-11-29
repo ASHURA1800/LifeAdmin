@@ -50,6 +50,7 @@ const SUITE = [
   { script: "upload-allowlist.mjs", check: (r) => r.passed === true },
   { script: "upload-size-limit.mjs", check: (r) => r.passed === true },
   { script: "export-oversize.mjs", check: (r) => r.passed === true },
+  { script: "amount-review.mjs", check: (r) => r.passed === true },
   { script: "offline-pwa.mjs", check: (r) => r.passed === true },
   { script: "ocr-production.mjs", check: (r) => r.passed === true },
 ];

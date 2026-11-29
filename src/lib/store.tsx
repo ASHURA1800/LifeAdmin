@@ -33,6 +33,7 @@ import {
   type BackupPayload,
 } from "./archive";
 import { addDays, nextOccurrenceAfter, stepDate, uid } from "./format";
+import { amountCandidateKey, findAmountCandidates, type AmountCandidate, type AmountCorrection } from "./amounts";
 import { buildDemoData } from "./demo";
 import { isAllowedUpload, MAX_UPLOAD_BYTES } from "./files";
 import type {
@@ -71,6 +72,10 @@ export interface Snapshot {
   vaultUnlocked: boolean;
   /** Encryption was enabled but plaintext rows or attachments are still on disk. */
   migrationIncomplete: boolean;
+  /** Amounts that a pre-fix decimal entry could have inflated (suggestions only). */
+  amountCandidates: AmountCandidate[];
+  /** Amount review rows the user confirmed are correct as stored. */
+  dismissedAmounts: string[];
   storage: { usage: number; quota: number };
 }
 
@@ -112,6 +117,7 @@ class LifeAdminStore {
   private security: SecurityMeta = { salt: null, verifier: null };
   private key: CryptoKey | null = null;
   private migrationIncomplete = false;
+  private dismissedAmounts: string[] = [];
   private toasts: Toast[] = [];
   private ready = false;
   private loadError: string | null = null;
@@ -139,6 +145,8 @@ class LifeAdminStore {
       encryptionEnabled: Boolean(this.security.salt),
       vaultUnlocked: Boolean(this.key),
       migrationIncomplete: this.migrationIncomplete,
+      amountCandidates: findAmountCandidates(this.data),
+      dismissedAmounts: [...this.dismissedAmounts],
       storage: this.storage,
     };
   }
@@ -157,7 +165,7 @@ class LifeAdminStore {
 
   async init(): Promise<void> {
     try {
-      const [documents, reminders, subscriptions, bills, warranties, storedVault, settings, security] =
+      const [documents, reminders, subscriptions, bills, warranties, storedVault, settings, security, dismissedAmounts] =
         await Promise.all([
           readAll<DocumentRecord>("documents"),
           readAll<Reminder>("reminders"),
@@ -167,11 +175,13 @@ class LifeAdminStore {
           readAll<StoredVaultItem>("vault"),
           kvGet<Partial<Settings>>("settings", {}),
           kvGet<SecurityMeta>("security", { salt: null, verifier: null }),
+          kvGet<string[]>("amountReviewKept", []),
         ]);
       this.data = { documents, reminders, subscriptions, bills, warranties, vault: [] };
       this.storedVault = storedVault;
       this.settings = { ...DEFAULT_SETTINGS, ...settings };
       this.security = security;
+      this.dismissedAmounts = Array.isArray(dismissedAmounts) ? dismissedAmounts : [];
       // Plaintext vault rows are usable immediately only while no passphrase exists. After an
       // interrupted migration they stay on disk until unlock() re-encrypts them.
       this.data.vault = security.salt
@@ -880,6 +890,89 @@ class LifeAdminStore {
     this.emit();
   }
 
+  /**
+   * Apply one reviewed amount correction. Only the chosen record changes, so a legitimate
+   * whole-dollar amount sitting next to a wrongly-scaled one is left alone.
+   */
+  async applyAmountCorrection(correction: AmountCorrection): Promise<void> {
+    const cents = correction.suggestedCents;
+    if (!Number.isInteger(cents) || cents < 0) throw new Error("That amount is not valid.");
+    const now = new Date().toISOString();
+
+    switch (correction.entity) {
+      case "documents": {
+        const doc = this.data.documents.find((d) => d.id === correction.id);
+        if (!doc) throw new Error("That document is no longer here.");
+        const record: DocumentRecord = { ...doc, amountCents: cents, updatedAt: now };
+        this.data.documents = this.upsert("documents", record);
+        await putRecord("documents", record);
+        break;
+      }
+      case "bills": {
+        const bill = this.data.bills.find((b) => b.id === correction.id);
+        if (!bill) throw new Error("That bill is no longer here.");
+        const record: Bill = { ...bill, amountCents: cents, updatedAt: now };
+        this.data.bills = this.upsert("bills", record);
+        await putRecord("bills", record);
+        break;
+      }
+      case "bill-payments": {
+        const bill = this.data.bills.find((b) => b.id === correction.id);
+        if (!bill) throw new Error("That bill is no longer here.");
+        const record: Bill = {
+          ...bill,
+          payments: bill.payments.map((payment) =>
+            payment.id === correction.paymentId ? { ...payment, amountCents: cents } : payment,
+          ),
+          updatedAt: now,
+        };
+        this.data.bills = this.upsert("bills", record);
+        await putRecord("bills", record);
+        break;
+      }
+      case "subscriptions": {
+        const subscription = this.data.subscriptions.find((s) => s.id === correction.id);
+        if (!subscription) throw new Error("That subscription is no longer here.");
+        const record: Subscription = { ...subscription, priceCents: cents, updatedAt: now };
+        this.data.subscriptions = this.upsert("subscriptions", record);
+        await putRecord("subscriptions", record);
+        break;
+      }
+      case "warranties": {
+        const warranty = this.data.warranties.find((w) => w.id === correction.id);
+        if (!warranty) throw new Error("That warranty is no longer here.");
+        const record: Warranty = { ...warranty, priceCents: cents, updatedAt: now };
+        this.data.warranties = this.upsert("warranties", record);
+        await putRecord("warranties", record);
+        break;
+      }
+    }
+
+    // The corrected value may itself end in .00 (for example 65.00 stored as 650000). It was just
+    // reviewed, so record that decision instead of asking about it again.
+    const reviewedKey = amountCandidateKey(
+      correction.entity,
+      correction.id,
+      correction.paymentId,
+      cents,
+    );
+    if (!this.dismissedAmounts.includes(reviewedKey)) {
+      this.dismissedAmounts = [...this.dismissedAmounts, reviewedKey];
+      await kvSet("amountReviewKept", this.dismissedAmounts);
+    }
+
+    this.toast("Amount corrected.");
+    this.emit();
+  }
+
+  /** The user confirmed an amount that ends in .00 is correct, so stop asking about it. */
+  async keepAmount(key: string): Promise<void> {
+    if (this.dismissedAmounts.includes(key)) return;
+    this.dismissedAmounts = [...this.dismissedAmounts, key];
+    await kvSet("amountReviewKept", this.dismissedAmounts);
+    this.emit();
+  }
+
   /* ------------------------------ Utilities ----------------------------- */
 
   async loadDemoData(): Promise<void> {
@@ -914,6 +1007,7 @@ class LifeAdminStore {
     this.security = { salt: null, verifier: null };
     this.key = null;
     this.settings = { ...DEFAULT_SETTINGS };
+    this.dismissedAmounts = [];
     await kvSet("settings", this.settings);
     this.storage = await storageEstimate();
     this.toast("All LifeAdmin data was deleted from this device.", "info");
