@@ -132,6 +132,8 @@ export function parseBackupFile(text: string): BackupEnvelope {
 }
 
 const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+/** Records are flat apart from payments/fields lists, so this is far more than the UI needs. */
+const MAX_BACKUP_DEPTH = 8;
 
 const isString = (value: unknown): boolean => typeof value === "string";
 const nullableString = (value: unknown): boolean => value === null || typeof value === "string";
@@ -156,7 +158,10 @@ const isVaultFields = (value: unknown): boolean =>
 
 /** Reject prototype-tampering keys at any depth: they arrive as own properties from JSON. */
 function assertNoUnsafeKeys(value: unknown, depth = 0): void {
-  if (depth > 8 || !value || typeof value !== "object") return;
+  // Deeper nesting is refused outright. Skipping it would let a crafted file hide an unsafe key
+  // (or an unbounded structure) below the limit and still pass validation.
+  if (depth > MAX_BACKUP_DEPTH) throw new Error("Backup is nested too deeply.");
+  if (!value || typeof value !== "object") return;
   if (Array.isArray(value)) {
     for (const entry of value) assertNoUnsafeKeys(entry, depth + 1);
     return;

@@ -30,11 +30,26 @@ export function downloadBlob(blob: Blob, fileName: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = fileName;
+  a.download = safeDownloadName(fileName);
   document.body.appendChild(a);
   a.click();
   a.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+/**
+ * A stored document's file name is user-supplied (and may arrive in a backup), so it is never
+ * handed to the download machinery as a path: strip directory separators, control characters and
+ * a leading dot, and keep it short. The download must not be able to name a file outside the
+ * browser or desktop shell's download location.
+ */
+export function safeDownloadName(name: string): string {
+  const cleaned = name
+    .replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, "_")
+    .replace(/^\.+/, "_")
+    .trim()
+    .slice(0, 180);
+  return /[A-Za-z0-9]/.test(cleaned) ? cleaned : "lifeadmin-document";
 }
 
 export function readTextFile(file: File): Promise<string> {
