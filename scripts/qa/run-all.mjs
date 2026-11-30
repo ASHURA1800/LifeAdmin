@@ -36,6 +36,7 @@ const SUITE = [
       r.oldPassphraseRejected && r.preview?.imgLoaded && r.finalBlobEncrypted,
   },
   { script: "interrupted-migration.mjs", check: (r) => r.passed === true },
+  { script: "vault-kdf.mjs", check: (r) => r.passed === true },
   {
     script: "backup-roundtrip.mjs",
     check: (r) =>

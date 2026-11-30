@@ -48,8 +48,8 @@ need to recreate `--user-data-dir` between runs. Stop Chromium when you are done
 reuse an already running browser (e.g. `CDP=http://127.0.0.1:9222`); `run-all.mjs` then skips
 starting its own.
 
-Expect roughly 20–40 seconds per script: each enable/verify/change performs PBKDF2 with 210,000
-iterations.
+Expect roughly 20–60 seconds per script: each enable/verify/change performs PBKDF2, at 600,000
+iterations for new keys (and 210,000 for the legacy fixtures the compatibility checks use).
 
 ## Structure
 
@@ -68,6 +68,7 @@ IndexedDB reads. `APP` overrides the app origin.
 | `rekey-attachment.mjs` | Uploads a real image, enables encryption (migrating the attachment), changes the passphrase (re-keying it in place), reloads, unlocks, and confirms the stored file decrypts and paints (`naturalWidth > 0`). |
 | `interrupted-migration.mjs` | Runs two scenarios — storage failing during the vault-row stage of recovery and during the attachment stage. Each seeds records and an attachment, aborts the enable-encryption migration at its first vault write and reloads. A correct passphrase must unlock the vault even while that store's writes fail, reporting the unfinished migration with a warning that survives a reload instead of locking the user out; a later unlock must finish the migration, clear the warning and leave no vault row, attachment or document flag in plaintext, with the re-encrypted attachment still previewing. |
 | `backup-roundtrip.mjs` | Exports an encrypted backup through the real download path, asserts the file contains no readable records, wipes the device, rejects a wrong backup passphrase, restores with the right one, and reopens the restored attachment. |
+| `vault-kdf.mjs` | Versioned key derivation. Seeds a vault the way the pre-versioning build wrote it (one 210k key, a verifier, a security record with no `kdf`), reloads and unlocks: the rows must reappear, the record must become version 2 with 600k iterations and no `upgradingFrom`, every ciphertext must change, and the old 210k key must no longer decrypt them. Reloading and unlocking again proves the new record is consistent. Then it seeds a half-finished upgrade (new key recorded, one row still under the old key) and requires an unlock to open both rows and clear `upgradingFrom`. Finally it imports a backup sealed at 210k with no `kdf` field (must restore), and a crafted backup declaring 5,000,000,000 iterations (must be refused with `unsupported key-derivation cost` in well under the timeout, proving the cost is capped before any derivation runs). |
 | `pdf-preview.mjs` | Restores a backup carrying a real PDF and opens the document: the first page must be painted to a canvas (non-zero size with visible text pixels), no `iframe` may exist anywhere in the page, and no preview error may appear — so a PDF is never handed to a framed document. It then enables the vault, confirms the attachment and its document are ciphertext at rest, reloads to a locked vault (no canvas, only the unlock notice), unlocks, and requires the decrypted PDF to paint again with the same checks. |
 | `backup-hostile.mjs` | Imports hostile backups — wrong envelope version, `__proto__` keys in a record, wrong field types, the same record id repeated in one collection, a document pointing at a missing attachment, an HTML attachment whose record claims to be a PDF, a backup file larger than the 128 MiB import cap, a warranty pointing at a document the backup does not carry, a replace-mode vault item linking to a document that exists only on the device, a file that is not JSON, and a backup missing its settings — and asserts each is refused with a readable message, with documents, reminders, warranties, vault rows and attachments unchanged and no prototype polluted; a merge restore linking to an existing on-device document must instead import, a replace restore carrying both a document and a warranty linked to it must succeed and clear the previous data, and a valid backup must still import, so the refusals are specific rather than blanket and mode-aware. Also covers encrypted files: a hostile payload sealed under the correct passphrase must be rejected by the payload validation (proving decryption is not treated as trust), and a tampered or truncated ciphertext must fail authentication, all with storage untouched. It also injects a write failure midway through a valid restore (by patching `IDBObjectStore.prototype.put`) and asserts the restore rolls back entirely, with no half-written records and a usable database afterwards. |
 | `locked-import.mjs` | Turns encryption on, reloads so the vault is locked, and asserts the Restore dialog warns up front, that both merge and replace restores are refused with `Unlock the vault before restoring a backup.` and nothing written (replace must not clear existing records) — then unlocks, imports the same file with the notice gone, and checks the vault item is stored encrypted and still visible after a reload and a fresh unlock. |
@@ -85,8 +86,9 @@ IndexedDB reads. `APP` overrides the app origin.
   summarising their checks.
 - `backup-hostile.mjs` writes its malformed backups into `/tmp/la-hostile-backups` at runtime
   rather than committing them, so each hostile shape stays readable in the script itself.
-- `backup-hostile.mjs` seals its encrypted fixtures with `node:crypto` in the documented on-disk
-  format (PBKDF2-SHA256, 210 000 iterations, AES-256-GCM, `base64(iv(12) || ciphertext || tag)`)
+- `backup-hostile.mjs` and `vault-kdf.mjs` seal their legacy fixtures with WebCrypto in the
+  documented on-disk format (PBKDF2-SHA256, 210 000 iterations, AES-256-GCM,
+  `base64(iv(12) || ciphertext || tag)` and no `kdf` field)
   instead of importing app code, so a format change shows up as a fixture that will not decrypt.
 - `interrupted-migration.mjs` cuts the migration deterministically: a hook on
   `IDBObjectStore.prototype.put` throws on the first vault-row write (the way a crash would, and

@@ -1,4 +1,14 @@
-import { decryptJSON, deriveKey, encryptJSON, fromBase64, newSalt, toBase64 } from "./crypto";
+import {
+  declaredIterations,
+  decryptJSON,
+  deriveKey,
+  encryptJSON,
+  fromBase64,
+  kdfParams,
+  newSalt,
+  toBase64,
+  type KdfParams,
+} from "./crypto";
 import { isAllowedFileName, isAllowedMime } from "./files";
 import type {
   Bill,
@@ -46,6 +56,11 @@ interface EncryptedEnvelope {
   encrypted: true;
   exportedAt: string;
   salt: string;
+  /**
+   * The cost this file was sealed with. Absent on backups written before it was recorded, which
+   * are opened at the legacy 210,000 iterations. Declared by an untrusted file, so validated.
+   */
+  kdf?: KdfParams;
   payload: string;
 }
 
@@ -73,6 +88,7 @@ export async function sealEnvelope(
     encrypted: true,
     exportedAt: new Date().toISOString(),
     salt,
+    kdf: kdfParams(),
     payload: await encryptJSON(key, payload),
   };
 }
@@ -83,7 +99,7 @@ export async function openEnvelope(
 ): Promise<BackupPayload> {
   if (envelope.encrypted) {
     if (!passphrase) throw new Error("This backup is encrypted. Enter its passphrase.");
-    const key = await deriveKey(passphrase, envelope.salt);
+    const key = await deriveKey(passphrase, envelope.salt, declaredIterations(envelope.kdf));
     let payload: BackupPayload;
     try {
       payload = await decryptJSON<BackupPayload>(key, envelope.payload);
@@ -112,12 +128,16 @@ export function parseBackupFile(text: string): BackupEnvelope {
     if (typeof env.payload !== "string" || typeof env.salt !== "string") {
       throw new Error("Backup file is incomplete.");
     }
+    // Refuse an absurd declared cost here, before any key derivation can run.
+    const kdf = env.kdf === undefined ? undefined : (env.kdf as KdfParams);
+    if (kdf) declaredIterations(kdf);
     return {
       format: "lifeadmin-backup",
       version: 1,
       encrypted: true,
       exportedAt: String(env.exportedAt ?? ""),
       salt: env.salt,
+      kdf,
       payload: env.payload,
     };
   }

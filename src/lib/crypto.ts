@@ -2,13 +2,95 @@
  * Vault encryption: AES-GCM 256 with a PBKDF2-SHA256 key derived from the
  * user's passphrase. The derived key is held in memory only; the salt and a
  * verifier blob are stored locally. No key ever leaves the device.
+ *
+ * The derivation cost is versioned. Vaults and backups written before it was
+ * recorded used 210,000 iterations, so anything without explicit parameters is
+ * read with that cost; new keys use KDF_ITERATIONS and say so in their metadata.
  */
 
-const PBKDF2_ITERATIONS = 210_000;
+import type { SecurityMeta } from "./types";
+
+/** The cost of every key written before the KDF parameters were recorded. */
+export const LEGACY_KDF_ITERATIONS = 210_000;
+/** Current cost for new keys (OWASP's PBKDF2-HMAC-SHA256 recommendation). */
+export const KDF_ITERATIONS = 600_000;
+/** Format version written into the vault security record. */
+export const KDF_VERSION = 2;
+/**
+ * A backup file may declare its own cost so it can be opened years later. Those files are
+ * untrusted input: a declaration outside this range is refused before any key is derived,
+ * so a crafted file cannot ask for billions of rounds and hang the unlock.
+ */
+export const MIN_ACCEPTED_KDF_ITERATIONS = 100_000;
+export const MAX_KDF_ITERATIONS = 2_000_000;
+
 const VERIFIER = "lifeadmin.vault.v1";
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
+
+export interface KdfParams {
+  name: "PBKDF2";
+  hash: "SHA-256";
+  iterations: number;
+}
+
+/** Parameters for a key this build writes. */
+export function kdfParams(iterations: number = KDF_ITERATIONS): KdfParams {
+  return { name: "PBKDF2", hash: "SHA-256", iterations };
+}
+
+/** The cost a stored security record was sealed with; records without metadata used 210k. */
+export function iterationsFor(meta: { kdf?: { iterations?: unknown } } | null | undefined): number {
+  const value = meta?.kdf?.iterations;
+  return typeof value === "number" && Number.isInteger(value) && value > 0
+    ? value
+    : LEGACY_KDF_ITERATIONS;
+}
+
+/**
+ * Validate the KDF metadata declared by an untrusted file. Missing metadata means the legacy
+ * cost. Throws with a message meant for the person importing the file.
+ */
+export function declaredIterations(kdf: unknown): number {
+  if (kdf === undefined || kdf === null) return LEGACY_KDF_ITERATIONS;
+  if (typeof kdf !== "object" || Array.isArray(kdf)) {
+    throw new Error("This backup declares an unreadable key-derivation setting.");
+  }
+  const params = kdf as Record<string, unknown>;
+  if (params.name !== undefined && params.name !== "PBKDF2") {
+    throw new Error("This backup uses an unsupported key-derivation function.");
+  }
+  if (params.hash !== undefined && params.hash !== "SHA-256") {
+    throw new Error("This backup uses an unsupported key-derivation hash.");
+  }
+  const iterations = params.iterations;
+  if (typeof iterations !== "number" || !Number.isInteger(iterations)) {
+    throw new Error("This backup declares an unreadable key-derivation cost.");
+  }
+  if (iterations < MIN_ACCEPTED_KDF_ITERATIONS || iterations > MAX_KDF_ITERATIONS) {
+    throw new Error(
+      `This backup declares an unsupported key-derivation cost (${iterations} iterations).`,
+    );
+  }
+  return iterations;
+}
+
+/**
+ * Fill in the parameters of a security record written by an older build, so every code path can
+ * assume the metadata exists. A record with no passphrase stays empty.
+ */
+export function normalizeSecurityMeta(meta: SecurityMeta | null | undefined): SecurityMeta {
+  if (!meta || !meta.salt || !meta.verifier) return { salt: null, verifier: null };
+  const iterations = iterationsFor(meta);
+  return {
+    salt: meta.salt,
+    verifier: meta.verifier,
+    version: meta.version ?? KDF_VERSION,
+    kdf: meta.kdf ?? kdfParams(iterations),
+    upgradingFrom: meta.upgradingFrom ?? null,
+  };
+}
 
 function randomBytes(length: number): Uint8Array {
   const bytes = new Uint8Array(length);
@@ -36,7 +118,11 @@ export function newSalt(): string {
   return toBase64(randomBytes(16));
 }
 
-export async function deriveKey(passphrase: string, salt: string): Promise<CryptoKey> {
+export async function deriveKey(
+  passphrase: string,
+  salt: string,
+  iterations: number = KDF_ITERATIONS,
+): Promise<CryptoKey> {
   const material = await crypto.subtle.importKey(
     "raw",
     enc.encode(passphrase),
@@ -48,7 +134,7 @@ export async function deriveKey(passphrase: string, salt: string): Promise<Crypt
     {
       name: "PBKDF2",
       salt: fromBase64(salt),
-      iterations: PBKDF2_ITERATIONS,
+      iterations,
       hash: "SHA-256",
     },
     material,

@@ -201,6 +201,14 @@ export interface Settings {
 export interface SecurityMeta {
   salt: string | null;
   verifier: string | null;
+  /** 2 once the record carries KDF parameters; absent on records written by older builds. */
+  version?: number;
+  kdf?: { name: string; hash: string; iterations: number };
+  /**
+   * Set while a vault is being re-sealed at a higher KDF cost. The previous salt and cost stay
+   * here until every row has moved, so an interrupted upgrade can still be opened and resumed.
+   */
+  upgradingFrom?: { salt: string; verifier: string; iterations: number } | null;
 }
 
 export interface Collections {

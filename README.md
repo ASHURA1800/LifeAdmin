@@ -45,7 +45,8 @@ src/
   lib/
     db.ts          IndexedDB stores (documents, reminders, bills, blobs, kv …)
     store.tsx      single local-first store, optimistic CRUD, vault lifecycle
-    crypto.ts      AES-256-GCM + PBKDF2-SHA256 (210k iterations)
+    crypto.ts      AES-256-GCM + PBKDF2-SHA256 (600k iterations; 210k vaults/backups are upgraded
+                   or opened at their recorded cost)
     extract.ts     PDF text (pdf.js), local Tesseract OCR, category/field heuristics
     search.ts      offline intent parsing + weighted scoring
     archive.ts     encrypted backup envelopes

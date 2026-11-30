@@ -19,7 +19,13 @@ import {
   deriveKey,
   encryptBlob,
   encryptJSON,
+  iterationsFor,
+  kdfParams,
+  KDF_ITERATIONS,
+  KDF_VERSION,
+  LEGACY_KDF_ITERATIONS,
   newSalt,
+  normalizeSecurityMeta,
   verifyKey,
 } from "./crypto";
 import {
@@ -116,6 +122,8 @@ class LifeAdminStore {
   private storedVault: StoredVaultItem[] = [];
   private security: SecurityMeta = { salt: null, verifier: null };
   private key: CryptoKey | null = null;
+  /** The pre-upgrade key, kept only while a KDF upgrade has rows left to move. */
+  private previousKey: CryptoKey | null = null;
   private migrationIncomplete = false;
   private dismissedAmounts: string[] = [];
   private toasts: Toast[] = [];
@@ -180,7 +188,7 @@ class LifeAdminStore {
       this.data = { documents, reminders, subscriptions, bills, warranties, vault: [] };
       this.storedVault = storedVault;
       this.settings = { ...DEFAULT_SETTINGS, ...settings };
-      this.security = security;
+      this.security = normalizeSecurityMeta(security);
       this.dismissedAmounts = Array.isArray(dismissedAmounts) ? dismissedAmounts : [];
       // Plaintext vault rows are usable immediately only while no passphrase exists. After an
       // interrupted migration they stay on disk until unlock() re-encrypts them.
@@ -192,7 +200,8 @@ class LifeAdminStore {
       // Reported in the UI until an unlock finishes the re-encryption, across reloads.
       this.migrationIncomplete =
         Boolean(security.salt) &&
-        (storedVault.some((row) => !row.encrypted && row.item) ||
+        (Boolean(security.upgradingFrom) ||
+          storedVault.some((row) => !row.encrypted && row.item) ||
           documents.some((doc) => doc.blobId && !doc.encrypted));
       this.storage = await storageEstimate();
       this.ready = true;
@@ -507,11 +516,25 @@ class LifeAdminStore {
     if (!this.security.salt || !this.security.verifier) {
       throw new Error("No vault passphrase has been set up yet.");
     }
-    const key = await deriveKey(passphrase, this.security.salt);
+    // Open with the cost this vault recorded. Records written before the KDF was versioned carry
+    // no metadata and were sealed at 210k. An upgrade interrupted after its new security record
+    // was written still needs the previous key, which `upgradingFrom` retains.
+    const previous = this.security.upgradingFrom;
+    const [key, previousKey] = await Promise.all([
+      deriveKey(passphrase, this.security.salt, iterationsFor(this.security)),
+      previous
+        ? deriveKey(
+            passphrase,
+            previous.salt,
+            previous.iterations > 0 ? previous.iterations : LEGACY_KDF_ITERATIONS,
+          )
+        : Promise.resolve(null),
+    ]);
     if (!(await verifyKey(key, this.security.verifier))) {
       throw new Error("That passphrase does not match.");
     }
     this.key = key;
+    this.previousKey = previousKey;
 
     // The salt is stored before the migration re-encrypts anything, so an interruption at the
     // wrong moment leaves plaintext rows behind. Finish that work as soon as the key is known,
@@ -527,11 +550,23 @@ class LifeAdminStore {
       );
     }
 
+    // Raise the derivation cost when this vault predates the versioned KDF. Unlock is the only
+    // moment the passphrase is available, and a failure here must not keep the vault shut.
+    try {
+      await this.upgradeKdf(passphrase);
+    } catch {
+      this.migrationIncomplete = true;
+      this.toast(
+        "Vault unlocked, but it could not be re-encrypted with stronger settings yet. Unlock again to retry.",
+        "error",
+      );
+    }
+
     const unlocked: VaultItem[] = [];
     for (const row of this.storedVault) {
       if (row.encrypted && row.ciphertext) {
         try {
-          unlocked.push(await decryptJSON<VaultItem>(key, row.ciphertext));
+          unlocked.push(await this.openItem(row.ciphertext));
         } catch {
           this.toast("One vault item could not be decrypted.", "error");
         }
@@ -546,6 +581,7 @@ class LifeAdminStore {
   lock(): void {
     if (!this.key) return;
     this.key = null;
+    this.previousKey = null;
     this.data.vault = [];
     this.emit();
   }
@@ -583,13 +619,111 @@ class LifeAdminStore {
     this.migrationIncomplete = false;
   }
 
+  /**
+   * Decrypt with the active key, falling back to the key of an interrupted upgrade. AES-GCM
+   * authentication rejects a wrong key with a throw, so the fallback is unambiguous.
+   */
+  private async openItem(ciphertext: string): Promise<VaultItem> {
+    if (!this.key) throw new Error("Unlock the vault first.");
+    try {
+      return await decryptJSON<VaultItem>(this.key, ciphertext);
+    } catch (error) {
+      if (!this.previousKey) throw error;
+      return decryptJSON<VaultItem>(this.previousKey, ciphertext);
+    }
+  }
+
+  private async openBlob(row: StoredBlob): Promise<Blob> {
+    if (!this.key) throw new Error("Unlock the vault first.");
+    try {
+      return await decryptBlob(this.key, row.blob, row.mime);
+    } catch (error) {
+      if (!this.previousKey) throw error;
+      return decryptBlob(this.previousKey, row.blob, row.mime);
+    }
+  }
+
+  /**
+   * Re-seal the vault at the current KDF cost. The new security record is written first and keeps
+   * `upgradingFrom`, so rows already written under the new key are openable and the old key stays
+   * recorded until the last row has moved. An interruption is finished by the next unlock.
+   */
+  private async upgradeKdf(passphrase: string): Promise<void> {
+    if (!this.security.salt || !this.security.verifier) return;
+    const current = iterationsFor(this.security);
+    // `upgradingFrom` means a previous run was interrupted: the active key is already the new one,
+    // so the work has to be finished even though the recorded cost is the target.
+    const resuming = Boolean(this.security.upgradingFrom);
+    if (current >= KDF_ITERATIONS && !resuming) return;
+
+    if (!resuming) {
+      const previous = { salt: this.security.salt, verifier: this.security.verifier, iterations: current };
+      const salt = newSalt();
+      const [previousKey, key] = await Promise.all([
+        deriveKey(passphrase, previous.salt, previous.iterations),
+        deriveKey(passphrase, salt, KDF_ITERATIONS),
+      ]);
+      this.security = {
+        salt,
+        verifier: await createVerifier(key),
+        version: KDF_VERSION,
+        kdf: kdfParams(),
+        upgradingFrom: previous,
+      };
+      await kvSet("security", this.security);
+      this.key = key;
+      this.previousKey = previousKey;
+    }
+
+    // The active key is the new one; `previousKey` (derived by unlock) opens anything left behind.
+    if (!this.key) return;
+    const key = this.key;
+    const now = new Date().toISOString();
+    for (const row of this.storedVault) {
+      if (!row.encrypted || !row.ciphertext) continue;
+      try {
+        await decryptJSON<VaultItem>(key, row.ciphertext);
+        continue; // already sealed with the active key
+      } catch {
+        const item = await this.openItem(row.ciphertext);
+        const ciphertext = await encryptJSON(key, item);
+        await putRecord("vault", { ...row, ciphertext, updatedAt: now });
+        row.ciphertext = ciphertext;
+        row.updatedAt = now;
+      }
+    }
+
+    const blobs = await readAll<StoredBlob>("blobs");
+    for (const row of blobs) {
+      if (!row.encrypted) continue;
+      try {
+        await decryptBlob(key, row.blob, row.mime);
+      } catch {
+        const plain = await this.openBlob(row);
+        await putRecord("blobs", { ...row, blob: await encryptBlob(key, plain), encrypted: true });
+      }
+    }
+
+    this.security = {
+      salt: this.security.salt,
+      verifier: this.security.verifier,
+      version: KDF_VERSION,
+      kdf: kdfParams(iterationsFor(this.security)),
+      upgradingFrom: null,
+    };
+    await kvSet("security", this.security);
+    this.previousKey = null;
+    if (!resuming) this.toast("Vault re-encrypted with stronger settings.");
+  }
+
   async enableEncryption(passphrase: string): Promise<void> {
     if (passphrase.length < 8) throw new Error("Use at least 8 characters.");
     const salt = newSalt();
     const key = await deriveKey(passphrase, salt);
     const verifier = await createVerifier(key);
     this.key = key;
-    this.security = { salt, verifier };
+    this.previousKey = null;
+    this.security = { salt, verifier, version: KDF_VERSION, kdf: kdfParams(), upgradingFrom: null };
 
     // Persist the salt and verifier before re-encrypting anything. If the migration
     // is interrupted, the passphrase must still be able to open the rows it wrote.
@@ -640,15 +774,37 @@ class LifeAdminStore {
 
   async disableEncryption(passphrase: string): Promise<void> {
     if (!this.security.salt || !this.security.verifier) return;
-    const key = await deriveKey(passphrase, this.security.salt);
+    const key = await deriveKey(passphrase, this.security.salt, iterationsFor(this.security));
     if (!(await verifyKey(key, this.security.verifier))) {
       throw new Error("That passphrase does not match.");
     }
+    // Remove encryption without losing rows an interrupted upgrade left under the old key. This
+    // path takes the passphrase, so it works even while the vault is locked.
+    const previous = this.security.upgradingFrom;
+    const previousKey = previous
+      ? await deriveKey(passphrase, previous.salt, previous.iterations || LEGACY_KDF_ITERATIONS)
+      : null;
+    const openItem = async (ciphertext: string): Promise<VaultItem> => {
+      try {
+        return await decryptJSON<VaultItem>(key, ciphertext);
+      } catch (error) {
+        if (!previousKey) throw error;
+        return decryptJSON<VaultItem>(previousKey, ciphertext);
+      }
+    };
+    const openStoredBlob = async (row: StoredBlob): Promise<Blob> => {
+      try {
+        return await decryptBlob(key, row.blob, row.mime);
+      } catch (error) {
+        if (!previousKey) throw error;
+        return decryptBlob(previousKey, row.blob, row.mime);
+      }
+    };
     const now = new Date().toISOString();
     const plain: StoredVaultItem[] = [];
     for (const row of this.storedVault) {
       const item = row.encrypted && row.ciphertext
-        ? await decryptJSON<VaultItem>(key, row.ciphertext)
+        ? await openItem(row.ciphertext)
         : row.item;
       if (!item) continue;
       plain.push({
@@ -667,7 +823,7 @@ class LifeAdminStore {
     const blobs = await readAll<StoredBlob>("blobs");
     for (const row of blobs) {
       if (!row.encrypted) continue;
-      const plainBlob = await decryptBlob(key, row.blob, row.mime);
+      const plainBlob = await openStoredBlob(row);
       await putRecord("blobs", { ...row, blob: plainBlob, encrypted: false });
     }
     const docs = this.data.documents.map((d) => (d.blobId ? { ...d, encrypted: false } : d));
@@ -675,6 +831,7 @@ class LifeAdminStore {
     for (const doc of docs) await putRecord("documents", doc);
 
     this.key = null;
+    this.previousKey = null;
     this.security = { salt: null, verifier: null };
     this.migrationIncomplete = false;
     await kvSet("security", this.security);
@@ -693,12 +850,12 @@ class LifeAdminStore {
     if (!this.security.salt || !this.security.verifier) {
       throw new Error("Encryption is not enabled.");
     }
-    const oldKey = await deriveKey(current, this.security.salt);
+    const oldKey = await deriveKey(current, this.security.salt, iterationsFor(this.security));
     if (!(await verifyKey(oldKey, this.security.verifier))) {
       throw new Error("That passphrase does not match.");
     }
     const salt = newSalt();
-    const key = await deriveKey(next, salt);
+    const key = await deriveKey(next, salt, KDF_ITERATIONS);
     const verifier = await createVerifier(key);
 
     // Prepare the vault rows first: a corrupt or unreadable record must fail the
@@ -709,7 +866,7 @@ class LifeAdminStore {
         if (row.item) rows.push(row);
         continue;
       }
-      const item = await decryptJSON<VaultItem>(oldKey, row.ciphertext);
+      const item = await this.openItem(row.ciphertext);
       rows.push({
         id: row.id,
         encrypted: true,
@@ -720,7 +877,7 @@ class LifeAdminStore {
       });
     }
 
-    this.security = { salt, verifier };
+    this.security = { salt, verifier, version: KDF_VERSION, kdf: kdfParams(), upgradingFrom: null };
     await kvSet("security", this.security);
     for (const row of rows) await putRecord("vault", row);
     this.storedVault = rows;
@@ -732,7 +889,7 @@ class LifeAdminStore {
     for (const row of blobs) {
       if (!row.encrypted) continue;
       try {
-        const plain = await decryptBlob(oldKey, row.blob, row.mime);
+        const plain = await this.openBlob(row);
         await putRecord("blobs", { ...row, blob: await encryptBlob(key, plain), encrypted: true });
       } catch {
         failed++;
@@ -740,6 +897,8 @@ class LifeAdminStore {
     }
 
     this.key = key;
+    // A file whose old ciphertext could not be re-keyed stays readable for this session.
+    this.previousKey = failed ? oldKey : null;
     this.emit();
     if (failed) {
       throw new Error(
@@ -765,7 +924,7 @@ class LifeAdminStore {
     for (const row of blobs) {
       if (row.encrypted) {
         if (!this.key) throw new Error("Unlock the vault before exporting an encrypted backup.");
-        const plain = await decryptBlob(this.key, row.blob, row.mime);
+        const plain = await this.openBlob(row);
         payloads.push({ id: row.id, mime: row.mime, data: await blobToBase64(plain) });
       } else {
         payloads.push({ id: row.id, mime: row.mime, data: await blobToBase64(row.blob) });
