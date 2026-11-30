@@ -78,6 +78,32 @@ OCR runs locally with the bundled Tesseract model. PDF text is extracted with pd
 
 There is no recovery. If you lose the passphrase, encrypted vault records and attachments cannot be decrypted. Keep the passphrase in a password manager, and export an encrypted backup (with a passphrase you record) after important changes.
 
+### Upgrading between builds
+
+Vaults and encrypted backups record the PBKDF2 cost they were sealed with. The current build derives
+new keys at 600,000 iterations and opens older data at the 210,000 it recorded (data written before
+that field existed used 210,000 implicitly); unlocking a pre-versioned vault re-seals it at the current
+cost. Raising the cost again later is a one-line change, because every vault migrates itself on its
+next unlock.
+
+That metadata cannot help a build that predates it. A build from before versioned KDF metadata
+(commit `034669c` and earlier) reads only the salt and verifier and always derives 210,000 rounds, so
+it treats a vault this build has already moved to 600,000 as a wrong passphrase. Measured against a
+real vault re-sealed at 600k:
+
+- it shows the normal locked notice, and the **correct** passphrase is answered with
+  `That passphrase does not match.`;
+- it writes nothing: vault rows, salt, verifier and the stored `kdf` block stay byte-for-byte
+  unchanged, so there is no damaged state to repair;
+- reopening the same vault with the current build unlocks it with every record intact;
+- encrypted backups have the same shape: a file exported by the current build is refused by an older
+  build with `This backup could not be decrypted. Check the passphrase and the file.`
+
+Practical rule: once a vault has been used by the current build, keep using a build at least as new. If
+an older copy is started by mistake, close it and reopen with the current build — nothing is lost and
+no recovery step is needed. A future release that changes the format again should bump the stored
+`version` so this situation becomes detectable (the pre-versioning builds have no such check).
+
 ## Backup and moving devices
 
 Settings → Backup and data:
@@ -134,6 +160,7 @@ Run on Linux (EndeavourOS, Chromium, webkit2gtk 4.1). The twelve end-to-end chec
 - OCR under the production CSP — the built bundle was served by `vite preview`, the receipt image uploaded, and on-device Tesseract ran to completion: the document saved as `image/png` with its blob and over 20 characters of extracted text, and the page raised no `securitypolicyviolation` events. This confirms the policy permits the local wasm compile and OCR worker.
 - Encrypted backup round-trip — exported through the real download path: the file held a salt and an opaque payload with no record text or plaintext collections. The device was then wiped, a wrong backup passphrase was refused with a readable message, and the correct passphrase restored all 7 documents, 3 vault records and the attachment, which still previewed after restore.
 - Tauri Linux release build — `bun run tauri build --no-bundle` completed successfully (`Finished release profile in 9m 41s`), producing `src-tauri/target/release/lifeadmin` (14.3 MB). The binary was produced, not launched, in this headless session; window rendering, native notifications and file-dialog plugins were therefore not exercised.
+- Opening an upgraded vault with the pre-KDF build — commit `034669c` (the commit before versioned key derivation) was checked out into a separate worktree and rebuilt (`Finished release profile in 10m 55s`; stripped PIE with `BIND_NOW`, launched under Xvfb, created `~/.local/share/app.lifeadmin.desktop`, and its embedded asset list names `index-CB6uR5hB.js`, the bundle used for the behaviour test). A vault created by the current build at 600k (version 2 record, 3 encrypted rows) was then loaded by that bundle on the same origin and storage: it showed the locked notice and answered the **correct** passphrase with `That passphrase does not match.`; nothing was written (row ciphertexts, salt, verifier and the `kdf` block were byte-identical before and after, and no record was displayed). Reopening with the current build unlocked all 3 rows with the same security record, so no repair step is needed. An encrypted backup carrying `kdf` was refused by the old build with `This backup could not be decrypted. Check the passphrase and the file.` The desktop webview itself was not driven through the unlock form (its inspector is disabled in release builds), so this run used the pre-KDF bundle from the same commit against the same stored state.
 
 Not verified: Windows, macOS, Android and iOS builds; background notification delivery with the app closed; installing the packaged AppImage/deb on a clean system; screen-reader testing with NVDA/JAWS/VoiceOver.
 
