@@ -18,6 +18,35 @@ env:
   QA_SKIP_BUILD: "1"
 
 jobs:
+  # Dependency advisories are a moving target, so they are checked on every push instead of only
+  # when someone remembers. A new advisory fails the workflow even though no file changed.
+  dependencies:
+    name: Dependency audit (bun + cargo)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.4
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Audit JavaScript dependencies
+        run: bun audit
+
+      # cargo-audit is the RustSec check; the runner already provides a stable Rust toolchain.
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+
+      - name: Audit Rust dependencies
+        working-directory: src-tauri
+        run: cargo audit
+
   verify:
     name: Typecheck, build and QA suite
     runs-on: ubuntu-latest

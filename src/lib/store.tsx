@@ -19,6 +19,7 @@ import {
   deriveKey,
   encryptBlob,
   encryptJSON,
+  isNewerVaultFormat,
   iterationsFor,
   kdfParams,
   KDF_ITERATIONS,
@@ -121,6 +122,8 @@ class LifeAdminStore {
   private settings: Settings = { ...DEFAULT_SETTINGS };
   private storedVault: StoredVaultItem[] = [];
   private security: SecurityMeta = { salt: null, verifier: null };
+  /** Set when the stored vault record was written by a build with a newer format. */
+  private securityTooNew = false;
   private key: CryptoKey | null = null;
   /** The pre-upgrade key, kept only while a KDF upgrade has rows left to move. */
   private previousKey: CryptoKey | null = null;
@@ -189,6 +192,7 @@ class LifeAdminStore {
       this.storedVault = storedVault;
       this.settings = { ...DEFAULT_SETTINGS, ...settings };
       this.security = normalizeSecurityMeta(security);
+      this.securityTooNew = isNewerVaultFormat(security);
       this.dismissedAmounts = Array.isArray(dismissedAmounts) ? dismissedAmounts : [];
       // Plaintext vault rows are usable immediately only while no passphrase exists. After an
       // interrupted migration they stay on disk until unlock() re-encrypts them.
@@ -516,6 +520,10 @@ class LifeAdminStore {
     if (!this.security.salt || !this.security.verifier) {
       throw new Error("No vault passphrase has been set up yet.");
     }
+    // The passphrase would be reported as wrong for a reason unrelated to it, so say what is true.
+    if (this.securityTooNew) {
+      throw new Error("This vault was sealed by a newer version of LifeAdmin. Update the app to open it.");
+    }
     // Open with the cost this vault recorded. Records written before the KDF was versioned carry
     // no metadata and were sealed at 210k. An upgrade interrupted after its new security record
     // was written still needs the previous key, which `upgradingFrom` retains.
@@ -773,6 +781,9 @@ class LifeAdminStore {
   }
 
   async disableEncryption(passphrase: string): Promise<void> {
+    if (this.securityTooNew) {
+      throw new Error("This vault was sealed by a newer version of LifeAdmin. Update the app to open it.");
+    }
     if (!this.security.salt || !this.security.verifier) return;
     const key = await deriveKey(passphrase, this.security.salt, iterationsFor(this.security));
     if (!(await verifyKey(key, this.security.verifier))) {
@@ -847,6 +858,9 @@ class LifeAdminStore {
    */
   async changePassphrase(current: string, next: string): Promise<void> {
     if (next.length < 8) throw new Error("Use at least 8 characters.");
+    if (this.securityTooNew) {
+      throw new Error("This vault was sealed by a newer version of LifeAdmin. Update the app to open it.");
+    }
     if (!this.security.salt || !this.security.verifier) {
       throw new Error("Encryption is not enabled.");
     }

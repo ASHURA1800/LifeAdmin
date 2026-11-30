@@ -7,6 +7,7 @@ import {
   decryptJSON,
   deriveKey,
   encryptJSON,
+  isNewerVaultFormat,
   iterationsFor,
   kdfParams,
   newSalt,
@@ -129,6 +130,28 @@ describe("a declared derivation cost is untrusted input", () => {
   test("accepts the upper bound itself", () => {
     const parsed = parseBackupFile(declared(MAX_KDF_ITERATIONS));
     expect(parsed.encrypted && parsed.kdf?.iterations).toBe(MAX_KDF_ITERATIONS);
+  });
+});
+
+describe("formats newer than this build", () => {
+  test("a vault record from a newer build is recognised", () => {
+    expect(isNewerVaultFormat({ salt: "a", verifier: "b", version: 3 })).toBe(true);
+    expect(isNewerVaultFormat({ salt: "a", verifier: "b", version: 2 })).toBe(false);
+    expect(isNewerVaultFormat({ salt: "a", verifier: "b" })).toBe(false);
+    expect(isNewerVaultFormat(null)).toBe(false);
+  });
+
+  test("a backup from a newer build says so instead of blaming the file", () => {
+    const newer = JSON.stringify({ format: "lifeadmin-backup", version: 2, encrypted: false, data: {} });
+    expect(() => parseBackupFile(newer)).toThrow(/newer version of LifeAdmin/);
+  });
+
+  test("an unusable version number still gets the generic message", () => {
+    for (const version of [0, "1"]) {
+      expect(() =>
+        parseBackupFile(JSON.stringify({ format: "lifeadmin-backup", version, encrypted: false, data: {} })),
+      ).toThrow(/Unsupported backup format or version/);
+    }
   });
 });
 

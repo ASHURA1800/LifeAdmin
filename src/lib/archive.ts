@@ -121,7 +121,15 @@ export function parseBackupFile(text: string): BackupEnvelope {
     throw new Error("This file is not a LifeAdmin backup.");
   }
   const env = parsed as Record<string, unknown> | null;
-  if (!env || env.format !== "lifeadmin-backup" || env.version !== 1) {
+  if (!env || env.format !== "lifeadmin-backup") {
+    throw new Error("This file is not a LifeAdmin backup.");
+  }
+  // A newer build's file is a format this build cannot read. Say that, rather than implying the file
+  // or passphrase is bad, and refuse it before any record is read.
+  if (typeof env.version === "number" && env.version > 1) {
+    throw new Error("This backup was created by a newer version of LifeAdmin. Update the app to restore it.");
+  }
+  if (env.version !== 1) {
     throw new Error("Unsupported backup format or version.");
   }
   if (env.encrypted) {

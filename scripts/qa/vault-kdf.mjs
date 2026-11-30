@@ -338,6 +338,63 @@ const absurdMs = Date.now() - startedAt;
 await clickInDialog("Cancel").catch(() => {});
 await sleep(400);
 
+/* A vault from a build with a newer format must be refused as such, not blamed on the passphrase. */
+const newer = await evaluate(`(async () => {
+  const enc = new TextEncoder();
+  const b64 = (bytes) => btoa(String.fromCharCode(...bytes));
+  const saltBytes = crypto.getRandomValues(new Uint8Array(16));
+  const material = await crypto.subtle.importKey("raw", enc.encode(${JSON.stringify(PASS)}), "PBKDF2", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey(
+    { name: "PBKDF2", salt: saltBytes, iterations: ${CURRENT_ITERATIONS}, hash: "SHA-256" },
+    material,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt"],
+  );
+  const seal = async (value) => {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, enc.encode(value)));
+    const out = new Uint8Array(iv.length + cipher.length);
+    out.set(iv); out.set(cipher, iv.length);
+    return b64(out);
+  };
+  const now = new Date().toISOString();
+  const ciphertext = await seal(JSON.stringify({
+    id: "newer-row", title: "Future Passport", kind: "identity", holder: "A Person", reference: "FUTURE",
+    issuer: "Future Authority", issuedOn: null, expiresOn: null, notes: "", fields: [], documentId: null,
+    createdAt: now, updatedAt: now,
+  }));
+  const db = await new Promise((res, rej) => { const r = indexedDB.open("lifeadmin"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+  const tx = db.transaction(["vault", "kv"], "readwrite");
+  tx.objectStore("vault").clear();
+  tx.objectStore("vault").put({ id: "newer-row", encrypted: true, ciphertext, item: null, createdAt: now, updatedAt: now });
+  tx.objectStore("kv").put({ id: "security", value: {
+    salt: b64(saltBytes),
+    verifier: await seal("lifeadmin.vault.v1"),
+    version: 3,
+    kdf: { name: "PBKDF2", hash: "SHA-256", iterations: ${CURRENT_ITERATIONS} },
+    upgradingFrom: null,
+  } });
+  await new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
+  return { ciphertext };
+})()`);
+
+await send("Page.reload");
+await sleep(2500);
+await send("Page.navigate", { url: `${ORIGIN}/#/vault` });
+await sleep(1500);
+await setValue("#unlock-pass", PASS);
+await clickText("Unlock vault");
+await sleep(3500);
+const newerBody = await text();
+const newerVersionRefused = newerBody.includes("newer version of LifeAdmin");
+const newerNotBlamedOnPassphrase = !newerBody.includes("does not match");
+const newerRows = await vaultRows();
+const newerRowsUntouched =
+  newerRows.length === 1 &&
+  newerRows[0].id === "newer-row" &&
+  newerRows[0].ciphertext === newer.ciphertext;
+
 const passed =
   legacyLocked &&
   unlockedAfterUpgrade &&
@@ -350,7 +407,10 @@ const passed =
   legacyBackupRestored &&
   legacyBackupImported &&
   absurdRefused &&
-  absurdMs < 8000;
+  absurdMs < 8000 &&
+  newerVersionRefused &&
+  newerNotBlamedOnPassphrase &&
+  newerRowsUntouched;
 
 console.log(
   JSON.stringify(
@@ -370,6 +430,9 @@ console.log(
       legacyBackupImported,
       absurdRefused,
       absurdMs,
+      newerVersionRefused,
+      newerNotBlamedOnPassphrase,
+      newerRowsUntouched,
     },
     null,
     2,

@@ -77,6 +77,16 @@ export function declaredIterations(kdf: unknown): number {
 }
 
 /**
+ * True when a stored security record was written by a build that knows a newer vault format. Such a
+ * vault cannot be opened here: the passphrase would "fail" for a reason that has nothing to do with
+ * the passphrase, so callers must say what actually happened instead.
+ */
+export function isNewerVaultFormat(meta: SecurityMeta | null | undefined): boolean {
+  const version = meta?.version;
+  return typeof version === "number" && Number.isFinite(version) && version > KDF_VERSION;
+}
+
+/**
  * Fill in the parameters of a security record written by an older build, so every code path can
  * assume the metadata exists. A record with no passphrase stays empty.
  */

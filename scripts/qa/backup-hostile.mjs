@@ -129,7 +129,9 @@ const sealed = (payload) => seal(payload, PASS);
 
 const cases = [
   { name: "not-json", expects: "not a LifeAdmin backup", body: "<!doctype html><p>not a backup</p>" },
-  { name: "wrong-version", expects: "Unsupported backup format or version", body: JSON.stringify(envelope([], { version: 2 })) },
+  // A file from a future build is a format problem, not a corrupt or hostile one: say so plainly.
+  { name: "newer-version", expects: "newer version of LifeAdmin", body: JSON.stringify(envelope([], { version: 2 })) },
+  { name: "wrong-version", expects: "Unsupported backup format or version", body: JSON.stringify(envelope([], { version: 0 })) },
   {
     name: "proto-key",
     expects: "unsafe field name",
