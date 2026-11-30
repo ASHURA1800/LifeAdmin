@@ -79,6 +79,28 @@ IndexedDB reads. `APP` overrides the app origin.
 | `amount-review.mjs` | Seeds records the way the old decimal bug stored them (42.50 saved as 425000) beside a legitimate whole-dollar bill and an exact 12.99 subscription. Settings must flag only the suspicious rows, show each saved value next to its divided-by-100 suggestion plus text found in the document, and change a record only when its row is accepted: the kept whole-dollar bill, the ignored 12.99 subscription and nothing else move, the payment line is corrected on its own, the list empties, Settings reports nothing flagged, and every accepted correction survives a reload. Dismissing with × and with Done must only close the dialog: no toast, no write to any store, and the row plus the "5 to review" flag must still be there after a reload. |
 | `offline-pwa.mjs` | Builds the production bundle, serves it with `vite preview`, seeds records, then goes offline through CDP network emulation, stops the preview server, disables the HTTP cache and reloads: the service worker must boot the app, keep it controlled, and the records must still read from IndexedDB and render from its cache. The built HTML must also carry the production CSP (`script-src 'self'`, `frame-src 'none'`). |
 
+## Standalone checks
+
+`kdf-downgrade.mjs` is deliberately **not** in `run-all.mjs`: it needs to serve two different bundles on
+one origin, so it starts its own static server and its own headless browser.
+
+```bash
+bun scripts/qa/kdf-downgrade.mjs
+```
+
+It creates a vault with the current build (re-sealed at the current KDF cost), swaps the served bundle
+for the pre-KDF one from commit `034669c`, and asserts that the old build shows the locked notice,
+rejects the **correct** passphrase with `That passphrase does not match.`, displays no records and
+writes nothing (row ciphertexts, salt, verifier and the `kdf` block are compared before and after). It
+also imports a backup carrying `kdf` (must be refused with `This backup could not be decrypted…`) and
+finally reloads the current build to prove the vault still unlocks.
+
+No Rust rebuild is involved. Only that commit's frontend bundle (`bun run build`) is produced, the
+first time, and cached in `.qa/legacy-kdf-<ref>/` (gitignored); later runs reuse it and finish in about
+45 seconds. Delete that directory to rebuild it. `KDF_LEGACY_REF=<commit>` checks another revision —
+the script refuses a ref that already understands KDF metadata, because it could not stand in for an
+old build.
+
 ## Notes
 
 - Results are printed as JSON; a screenshot is written to `/tmp` for all but the first script.
