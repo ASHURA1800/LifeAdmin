@@ -73,6 +73,64 @@ const showsDocumentHint = body.includes("TOTAL 42.50");
 const before = await rowsOf("documents");
 const docBefore = before.find((r) => r.id === "doc-prefix")?.amountCents;
 
+/* Dismissals are not decisions: × and Done only close the dialog. Nothing may be written, and the
+   row plus the Settings flag must still be there after a reload. */
+const dialogOpen = () => evaluate("!!document.querySelector('[role=\"dialog\"]')");
+const toastMessage = () =>
+  evaluate("[...document.querySelectorAll('[role=\"status\"]')].map((n) => n.innerText.trim()).join(' | ')");
+const dismissalsOnDisk = async () => {
+  const row = (await rowsOf("kv")).find((r) => r.id === "amountReviewKept");
+  return row ? row.value : null;
+};
+const openReview = async () => {
+  await clickText("Review amounts");
+  await sleep(700);
+};
+const storesSnapshot = async () =>
+  JSON.stringify({
+    documents: await rowsOf("documents"),
+    bills: await rowsOf("bills"),
+    warranties: await rowsOf("warranties"),
+    subscriptions: await rowsOf("subscriptions"),
+    dismissals: await dismissalsOnDisk(),
+  });
+
+const storesBeforeDismiss = await storesSnapshot();
+
+/* × in the dialog header. */
+const xClicked = await evaluate(`(() => {
+  const dialog = document.querySelector('[role="dialog"]');
+  const close = dialog?.querySelector('[aria-label="Close dialog"]');
+  if (!close) return false;
+  close.click();
+  return true;
+})()`);
+await sleep(500);
+const closedByX = !(await dialogOpen());
+const toastAfterX = await toastMessage();
+const storesUntouchedByX = (await storesSnapshot()) === storesBeforeDismiss;
+
+await send("Page.reload");
+await sleep(2000);
+const xFlagSurvivesReload = (await text()).includes("5 to review");
+await openReview();
+const xBody = await text();
+const xRowSurvivesReload = xBody.includes("$4,250.00") && xBody.includes("$42.50");
+
+/* Done in the dialog footer. */
+const doneClicked = await clickInDialog("Done");
+await sleep(500);
+const closedByDone = !(await dialogOpen());
+const toastAfterDone = await toastMessage();
+const storesUntouchedByDone = (await storesSnapshot()) === storesBeforeDismiss;
+
+await send("Page.reload");
+await sleep(2000);
+const doneFlagSurvivesReload = (await text()).includes("5 to review");
+await openReview();
+const doneBody = await text();
+const doneRowSurvivesReload = doneBody.includes("$4,250.00") && doneBody.includes("$42.50");
+
 /* Accept the document correction. */
 await clickInDialog("Use $42.50");
 await sleep(900);
@@ -127,6 +185,18 @@ const result = {
   showsDocumentHint,
   docBefore,
   docAfter,
+  xClicked,
+  closedByX,
+  toastAfterX,
+  storesUntouchedByX,
+  xFlagSurvivesReload,
+  xRowSurvivesReload,
+  doneClicked,
+  closedByDone,
+  toastAfterDone,
+  storesUntouchedByDone,
+  doneFlagSurvivesReload,
+  doneRowSurvivesReload,
   rowRemoved,
   rentKept,
   billCorrected,
@@ -143,6 +213,18 @@ const result = {
     showsDocumentHint &&
     docBefore === 425000 &&
     docAfter === 4250 &&
+    xClicked &&
+    closedByX &&
+    toastAfterX === "" &&
+    storesUntouchedByX &&
+    xFlagSurvivesReload &&
+    xRowSurvivesReload &&
+    doneClicked &&
+    closedByDone &&
+    toastAfterDone === "" &&
+    storesUntouchedByDone &&
+    doneFlagSurvivesReload &&
+    doneRowSurvivesReload &&
     rowRemoved &&
     rentKept &&
     billCorrected &&
