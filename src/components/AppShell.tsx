@@ -139,6 +139,8 @@ export function AppShell() {
   useEffect(() => {
     setMoreOpen(false);
     setPaletteOpen(false);
+    // Scroll to top on route change for keyboard/screen reader users.
+    window.scrollTo(0, 0);
   }, [location.pathname]);
 
   /* Due reminder notifications ------------------------------------------- */
