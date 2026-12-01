@@ -114,18 +114,25 @@ This eliminates the style-injection surface for inline `<style>` blocks while pr
 
 ### Auto-update policy
 
-**No automatic updates.** LifeAdmin is a local-first app with no telemetry and no update channel. Users
-must manually download new releases from GitHub. This is deliberate:
+**No automatic updates.** LifeAdmin is a local-first app with no telemetry and no background update checks.
+Users must manually download new releases from GitHub. This is deliberate:
 
 1. **No background network requests** — the app never phones home, not even to check for updates.
 2. **No silent binary replacement** — users decide when and whether to upgrade.
-3. **Format versioning protects downgrades** — the vault and backup `version` fields mean an older
+3. **Tauri updater wired for manual checks** — the app includes Tauri's `updater` plugin, and a
+   "Check for updates" item is available in the app sidebar. It performs a single, user-initiated
+   check against the release manifest and shows a toast with release notes if a newer version is
+   found. No download or install is performed automatically.
+4. **Format versioning protects downgrades** — the vault and backup `version` fields mean an older
    build will refuse a newer-format vault/backup with a clear message instead of corrupting data or
    blaming the passphrase.
-4. **Signed releases** — releases are GPG/minisign-signed with published SHA256 checksums so manual
+5. **Signed releases** — releases are GPG/minisign-signed with published SHA256 checksums so manual
    verification is possible.
 
 If you want update notifications, watch the GitHub repository (Releases → Watch → Custom → Releases).
+
+To check for updates manually: open the sidebar → **More** → **Check for updates**. A toast will appear
+with the latest release version and notes if one is available.
 
 ### Release verification
 
@@ -133,21 +140,8 @@ Every release includes:
 
 - `SHA256SUMS.txt` — SHA-256 checksums for all artifacts
 - `.asc` files — GPG detached signatures for each artifact and SHA256SUMS.txt
-- `.minisig` files — minisign signatures for each artifact and SHA256SUMS.txt
 
-**Quick verification:**
-```bash
-# 1. Download artifacts for a version (e.g. v1.0.0)
-# 2. Verify checksums
-sha256sum -c SHA256SUMS.txt
 
-# 3. Verify GPG signatures (import public key first)
-gpg --import lifeadmin-gpg.pub
-gpg --verify LifeAdmin_1.0.0_amd64.AppImage.asc LifeAdmin_1.0.0_amd64.AppImage
-
-# 4. Verify minisign signatures
-minisign -Vm LifeAdmin_1.0.0_amd64.AppImage -P lifeadmin-minisign.pub -x LifeAdmin_1.0.0_amd64.AppImage.minisig
-```
 
 A verification script is available at `scripts/verify-release.sh`:
 ```bash

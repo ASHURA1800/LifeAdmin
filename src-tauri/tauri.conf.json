@@ -28,6 +28,12 @@
       "freezePrototype": true
     }
   },
+  "plugins": {
+    "updater": {
+      "endpoints": [],
+      "pubkey": ""
+    }
+  },
   "bundle": {
     "active": true,
     "targets": ["deb", "appimage", "rpm"],

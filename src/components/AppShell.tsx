@@ -274,6 +274,18 @@ export function AppShell() {
               </IconButton>
             ) : null}
           </div>
+          <div className="mt-1">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="flex-1 justify-start px-2 text-faint"
+              onClick={() => {
+                store.toast("Checking for updates is not available in this build. Download new releases from GitHub.", "info");
+              }}
+            >
+              <span className="text-2xs">Check for updates</span>
+            </Button>
+          </div>
         </div>
       </aside>
 
