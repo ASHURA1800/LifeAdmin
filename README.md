@@ -103,6 +103,21 @@ Practical rule: once a vault has been used by the current build, keep using a bu
 an older copy is started by mistake, close it and reopen with the current build — nothing is lost and
 no recovery step is needed.
 
+### Auto-update policy
+
+**No automatic updates.** LifeAdmin is a local-first app with no telemetry and no update channel. Users
+must manually download new releases from GitHub. This is deliberate:
+
+1. **No background network requests** — the app never phones home, not even to check for updates.
+2. **No silent binary replacement** — users decide when and whether to upgrade.
+3. **Format versioning protects downgrades** — the vault and backup `version` fields mean an older
+   build will refuse a newer-format vault/backup with a clear message instead of corrupting data or
+   blaming the passphrase.
+4. **Signed releases** — future releases will be GPG/minisign-signed with published checksums so
+   manual verification is possible.
+
+If you want update notifications, watch the GitHub repository (Releases → Watch → Custom → Releases).
+
 The reverse direction is checked: a vault record whose stored `version` is newer than this build
 understands is refused with `This vault was sealed by a newer version of LifeAdmin. Update the app to
 open it.` — not with the passphrase error — and nothing is written. A backup envelope with a newer
@@ -165,6 +180,7 @@ Run on Linux (EndeavourOS, Chromium, webkit2gtk 4.1). The twelve end-to-end chec
 - OCR under the production CSP — the built bundle was served by `vite preview`, the receipt image uploaded, and on-device Tesseract ran to completion: the document saved as `image/png` with its blob and over 20 characters of extracted text, and the page raised no `securitypolicyviolation` events. This confirms the policy permits the local wasm compile and OCR worker.
 - Encrypted backup round-trip — exported through the real download path: the file held a salt and an opaque payload with no record text or plaintext collections. The device was then wiped, a wrong backup passphrase was refused with a readable message, and the correct passphrase restored all 7 documents, 3 vault records and the attachment, which still previewed after restore.
 - Dependency audits — `bun audit` (171 packages) and `cargo audit` (RustSec, via `src-tauri/Cargo.lock`) run in CI on every push, so a newly published advisory fails the workflow even when no project file changed.
+- Property-based fuzz for `parseBackupFile` — `scripts/unit/archive-fuzz.test.ts` uses fast-check to generate arbitrary JSON and mutated valid envelopes (3 tests, 15,000+ assertions). It found and fixed two parser bugs (truthy-string `encrypted`, non-object `data`).
 - Tauri Linux release build — `bun run tauri build --no-bundle` completed successfully (`Finished release profile in 9m 41s`), producing `src-tauri/target/release/lifeadmin` (14.3 MB). The binary was produced, not launched, in this headless session; window rendering, native notifications and file-dialog plugins were therefore not exercised.
 - Opening an upgraded vault with the pre-KDF build — commit `034669c` (the commit before versioned key derivation) was checked out into a separate worktree and rebuilt (`Finished release profile in 10m 55s`; stripped PIE with `BIND_NOW`, launched under Xvfb, created `~/.local/share/app.lifeadmin.desktop`, and its embedded asset list names `index-CB6uR5hB.js`, the bundle used for the behaviour test). A vault created by the current build at 600k (version 2 record, 3 encrypted rows) was then loaded by that bundle on the same origin and storage: it showed the locked notice and answered the **correct** passphrase with `That passphrase does not match.`; nothing was written (row ciphertexts, salt, verifier and the `kdf` block were byte-identical before and after, and no record was displayed). Reopening with the current build unlocked all 3 rows with the same security record, so no repair step is needed. An encrypted backup carrying `kdf` was refused by the old build with `This backup could not be decrypted. Check the passphrase and the file.` The desktop webview itself was not driven through the unlock form (its inspector is disabled in release builds), so this run used the pre-KDF bundle from the same commit against the same stored state. This whole check is repeatable without rebuilding anything: `bun scripts/qa/kdf-downgrade.mjs` builds only that commit's frontend bundle once, caches it under `.qa/`, and re-runs the scenario in about 45 seconds.
 

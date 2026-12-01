@@ -132,7 +132,7 @@ export function parseBackupFile(text: string): BackupEnvelope {
   if (env.version !== 1) {
     throw new Error("Unsupported backup format or version.");
   }
-  if (env.encrypted) {
+  if (env.encrypted === true) {
     if (typeof env.payload !== "string" || typeof env.salt !== "string") {
       throw new Error("Backup file is incomplete.");
     }
@@ -149,7 +149,12 @@ export function parseBackupFile(text: string): BackupEnvelope {
       payload: env.payload,
     };
   }
-  if (!env.data) throw new Error("Backup file is empty.");
+  if (env.encrypted !== false) {
+    throw new Error("Backup file is incomplete.");
+  }
+  if (!env.data || typeof env.data !== "object" || Array.isArray(env.data)) {
+    throw new Error("Backup file is empty.");
+  }
   return {
     format: "lifeadmin-backup",
     version: 1,

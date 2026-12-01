@@ -79,6 +79,19 @@ IndexedDB reads. `APP` overrides the app origin.
 | `amount-review.mjs` | Seeds records the way the old decimal bug stored them (42.50 saved as 425000) beside a legitimate whole-dollar bill and an exact 12.99 subscription. Settings must flag only the suspicious rows, show each saved value next to its divided-by-100 suggestion plus text found in the document, and change a record only when its row is accepted: the kept whole-dollar bill, the ignored 12.99 subscription and nothing else move, the payment line is corrected on its own, the list empties, Settings reports nothing flagged, and every accepted correction survives a reload. Dismissing with × and with Done must only close the dialog: no toast, no write to any store, and the row plus the "5 to review" flag must still be there after a reload. |
 | `offline-pwa.mjs` | Builds the production bundle, serves it with `vite preview`, seeds records, then goes offline through CDP network emulation, stops the preview server, disables the HTTP cache and reloads: the service worker must boot the app, keep it controlled, and the records must still read from IndexedDB and render from its cache. The built HTML must also carry the production CSP (`script-src 'self'`, `frame-src 'none'`). |
 
+## Unit property-based fuzz
+
+`scripts/unit/archive-fuzz.test.ts` uses fast-check to generate:
+
+- Arbitrary JSON (2000 runs) — must either parse as a valid `BackupEnvelope` or throw a specific, readable error (never an internal exception).
+- Mutated valid envelopes (1000 runs) — one random field corrupted per case; must be rejected with a known message or parse as valid (benign extra fields are allowed).
+- Oversize input — refused by the size check before parsing.
+
+This found two parser bugs:
+
+1. `if (env.encrypted)` treated any truthy value as encrypted (e.g., `"yes"`), leading to a crash when accessing encrypted-only fields. Fixed to `env.encrypted === true` plus explicit `env.encrypted !== false` rejection.
+2. Plain envelope `data` was not validated as an object; `"not-object"` was accepted and returned. Fixed with `typeof env.data === "object" && !Array.isArray(env.data)`.
+
 ## Standalone checks
 
 `kdf-downgrade.mjs` is deliberately **not** in `run-all.mjs`: it needs to serve two different bundles on
