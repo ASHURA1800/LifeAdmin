@@ -1,3 +1,4 @@
+import * as React from "react";
 import { clsx } from "clsx";
 import {
   AlertTriangle,
@@ -149,6 +150,19 @@ interface FieldProps {
 }
 
 export function Field({ label, htmlFor, hint, error, required, children, className }: FieldProps) {
+  // Build aria-describedby pointing at hint/error text IDs.
+  const describedBy = [hint ? `${htmlFor}-hint` : null, error ? `${htmlFor}-error` : null]
+    .filter(Boolean)
+    .join(" ");
+  // Forward aria-required and aria-describedby to the input child.
+  const child = children;
+  const enhanced = React.isValidElement(child)
+    ? React.cloneElement(child as React.ReactElement, {
+        "aria-required": required || undefined,
+        "aria-invalid": error ? true : undefined,
+        "aria-describedby": describedBy || undefined,
+      })
+    : child;
   return (
     <div className={className}>
       {/* Accessible label: always have an associated label element; asterisk is visually
@@ -163,11 +177,11 @@ export function Field({ label, htmlFor, hint, error, required, children, classNa
           </>
         ) : null}
       </label>
-      {children}
+      {enhanced}
       {/* Connected hint/error text. */}
-      {hint && <p className="field-hint">{hint}</p>}
+      {hint && <p className="field-hint" id={`${htmlFor}-hint`}>{hint}</p>}
       {error && (
-        <p className="mt-1.5 flex items-center gap-1 text-xs text-danger" role="alert">
+        <p className="mt-1.5 flex items-center gap-1 text-xs text-danger" role="alert" id={`${htmlFor}-error`}>
           <AlertTriangle className="size-3.5" aria-hidden />
           {error}
         </p>
