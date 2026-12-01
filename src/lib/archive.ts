@@ -301,7 +301,7 @@ const RECORD_FIELDS: Record<string, Record<string, (value: unknown) => boolean>>
   },
 };
 
-function validatePayload(payload: BackupPayload): BackupPayload {
+export function validatePayload(payload: BackupPayload): BackupPayload {
   if (!payload || typeof payload !== "object") throw new Error("Backup data is incomplete.");
   assertNoUnsafeKeys(payload);
 
