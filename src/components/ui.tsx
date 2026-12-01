@@ -151,19 +151,27 @@ interface FieldProps {
 export function Field({ label, htmlFor, hint, error, required, children, className }: FieldProps) {
   return (
     <div className={className}>
+      {/* Accessible label: always have an associated label element; asterisk is visually
+         only but announced via aria-required on input. */}
       <label className="field-label" htmlFor={htmlFor}>
         {label}
-        {required ? <span className="ml-1 text-danger">*</span> : null}
+        {required ? (
+          <>
+            <span className="ml-1 text-danger" aria-hidden>
+              *</span>
+            <span className="sr-only"> required</span>
+          </>
+        ) : null}
       </label>
       {children}
-      {error ? (
+      {/* Connected hint/error text. */}
+      {hint && <p className="field-hint">{hint}</p>}
+      {error && (
         <p className="mt-1.5 flex items-center gap-1 text-xs text-danger" role="alert">
           <AlertTriangle className="size-3.5" aria-hidden />
           {error}
         </p>
-      ) : hint ? (
-        <p className="field-hint">{hint}</p>
-      ) : null}
+      )}
     </div>
   );
 }
@@ -605,6 +613,29 @@ export function Menu({
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") setOpen(false);
+      else if (event.key === "ArrowDown" || event.key === "ArrowRight") {
+        // Move focus to next menu item.
+        const buttons = Array.from(ref.current?.querySelectorAll("button[role='menuitem']") ?? []) as HTMLElement[];
+        if (buttons.length > 0) {
+          const currentIndex = buttons.findIndex((b) => document.activeElement === b);
+          const nextIndex = (currentIndex + 1) % buttons.length;
+          if (nextIndex >= 0) buttons[nextIndex].focus();
+        }
+      } else if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
+        // Move focus to previous menu item.
+        const buttons = Array.from(ref.current?.querySelectorAll("button[role='menuitem']") ?? []) as HTMLElement[];
+        if (buttons.length > 0) {
+          const currentIndex = buttons.findIndex((b) => document.activeElement === b);
+          const prevIndex = currentIndex === 0 ? buttons.length - 1 : currentIndex - 1;
+          if (prevIndex >= 0) buttons[prevIndex].focus();
+        }
+      } else if (event.key === "Home") {
+        const buttons = Array.from(ref.current?.querySelectorAll("button[role='menuitem']") ?? []) as HTMLElement[];
+        if (buttons.length > 0) buttons[0].focus();
+      } else if (event.key === "End") {
+        const buttons = Array.from(ref.current?.querySelectorAll("button[role='menuitem']") ?? []) as HTMLElement[];
+        if (buttons.length > 0) buttons[buttons.length - 1].focus();
+      }
     };
     document.addEventListener("mousedown", onClick);
     document.addEventListener("keydown", onKey);
