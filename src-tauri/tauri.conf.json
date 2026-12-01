@@ -45,6 +45,26 @@
       "deb": {
         "section": "utils"
       }
+    },
+    "sign": {
+      "appimage": {
+        "gpg": {
+          "keyId": "",
+          "password": ""
+        }
+      },
+      "deb": {
+        "gpg": {
+          "keyId": "",
+          "password": ""
+        }
+      },
+      "rpm": {
+        "gpg": {
+          "keyId": "",
+          "password": ""
+        }
+      }
     }
   }
 }

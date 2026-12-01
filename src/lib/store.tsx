@@ -978,6 +978,11 @@ class LifeAdminStore {
     // Document links must resolve: in replace mode the target must be in the payload, in merge
     // mode it may also point at a document already on this device.
     validateDocumentLinks(payload, mode, new Set(this.data.documents.map((doc) => doc.id)));
+    // A vault sealed by a newer build cannot be decrypted here: the passphrase would be rejected
+    // for a reason unrelated to it. Refuse before any write.
+    if (this.securityTooNew) {
+      throw new Error("This vault was sealed by a newer version of LifeAdmin. Update the app to open it.");
+    }
     // Vault rows and attachments are written encrypted with the in-memory key. Without it a locked
     // vault would receive plaintext rows that init() hides on the next load, losing the data and
     // breaking the promise that sensitive data is encrypted at rest.
