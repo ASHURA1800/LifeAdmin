@@ -4,10 +4,15 @@ import react from "@vitejs/plugin-react";
 /* The browser/PWA build has no response headers to carry a policy, so inject one into the built
    HTML only: the dev server needs its inline refresh preamble and HMR socket. wasm-unsafe-eval is
    for the local OCR engine; blob: workers are how pdf.js/OCR boot their bundles. */
+
+// CSP split into elem / attr directives for proper hardening.
+// style-src-elem: only external stylesheets / nonce-hashed style blocks.
+// style-src-attr: needed for React style={} prop (lower risk than style blocks).
 const CONTENT_SECURITY_POLICY = [
   "default-src 'self'",
   "script-src 'self' 'wasm-unsafe-eval'",
-  "style-src 'self' 'unsafe-inline'",
+  "style-src-elem 'self'",
+  "style-src-attr 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "font-src 'self' data:",
   "media-src 'self' blob:",

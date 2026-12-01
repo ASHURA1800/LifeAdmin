@@ -103,6 +103,15 @@ Practical rule: once a vault has been used by the current build, keep using a bu
 an older copy is started by mistake, close it and reopen with the current build — nothing is lost and
 no recovery step is needed.
 
+### CSP tightening
+
+The Content Security Policy now splits `style-src` into two directives:
+
+- `style-src-elem 'self'` — only external stylesheets and nonce-hashed style blocks. Inline `<style>` elements are blocked.
+- `style-src-attr 'unsafe-inline'` — inline style attributes (React `style={}` prop) are still allowed, as they are significantly lower risk than style blocks (no `@import`, no `expression()`).
+
+This eliminates the style-injection surface for inline `<style>` blocks while preserving React's inline style attributes.
+
 ### Auto-update policy
 
 **No automatic updates.** LifeAdmin is a local-first app with no telemetry and no update channel. Users
@@ -113,10 +122,41 @@ must manually download new releases from GitHub. This is deliberate:
 3. **Format versioning protects downgrades** — the vault and backup `version` fields mean an older
    build will refuse a newer-format vault/backup with a clear message instead of corrupting data or
    blaming the passphrase.
-4. **Signed releases** — future releases will be GPG/minisign-signed with published checksums so
-   manual verification is possible.
+4. **Signed releases** — releases are GPG/minisign-signed with published SHA256 checksums so manual
+   verification is possible.
 
 If you want update notifications, watch the GitHub repository (Releases → Watch → Custom → Releases).
+
+### Release verification
+
+Every release includes:
+
+- `SHA256SUMS.txt` — SHA-256 checksums for all artifacts
+- `.asc` files — GPG detached signatures for each artifact and SHA256SUMS.txt
+- `.minisig` files — minisign signatures for each artifact and SHA256SUMS.txt
+
+**Quick verification:**
+```bash
+# 1. Download artifacts for a version (e.g. v1.0.0)
+# 2. Verify checksums
+sha256sum -c SHA256SUMS.txt
+
+# 3. Verify GPG signatures (import public key first)
+gpg --import lifeadmin-gpg.pub
+gpg --verify LifeAdmin_1.0.0_amd64.AppImage.asc LifeAdmin_1.0.0_amd64.AppImage
+
+# 4. Verify minisign signatures
+minisign -Vm LifeAdmin_1.0.0_amd64.AppImage -P lifeadmin-minisign.pub -x LifeAdmin_1.0.0_amd64.AppImage.minisig
+```
+
+A verification script is available at `scripts/verify-release.sh`:
+```bash
+./scripts/verify-release.sh v1.0.0 ./downloads
+```
+
+Public keys:
+- GPG: `lifeadmin-gpg.pub` (published in repository security advisories)
+- Minisign: `lifeadmin-minisign.pub` (published in repository security advisories)
 
 The reverse direction is checked: a vault record whose stored `version` is newer than this build
 understands is refused with `This vault was sealed by a newer version of LifeAdmin. Update the app to
