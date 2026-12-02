@@ -121,8 +121,16 @@ Users must manually download new releases from GitHub. This is deliberate:
 2. **No silent binary replacement** — users decide when and whether to upgrade.
 3. **Tauri updater wired for manual checks** — the app includes Tauri's `updater` plugin, and a
    "Check for updates" item is available in the app sidebar. It performs a single, user-initiated
-   check against the release manifest and shows a toast with release notes if a newer version is
-   found. No download or install is performed automatically.
+   check against the release manifest and shows a toast with the new version if one is found.
+   No download or install is performed automatically. The check only runs inside the desktop shell;
+   in a browser or the installed PWA the button explains that web updates arrive through the
+   service worker.
+
+   Maintainers: `src-tauri/tauri.conf.json` points the updater at the latest GitHub release's
+   `latest.json`. Its `plugins.updater.pubkey` must be filled with the public half of the key in
+   `TAURI_SIGNING_PRIVATE_KEY` before a release can verify updates; until then the button reports
+   that this build cannot verify releases. `bundle.createUpdaterArtifacts` is enabled so signed
+   update artifacts are produced by `tauri build`.
 4. **Format versioning protects downgrades** — the vault and backup `version` fields mean an older
    build will refuse a newer-format vault/backup with a clear message instead of corrupting data or
    blaming the passphrase.

@@ -27,6 +27,7 @@ import { useLifeAdmin, store } from "../lib/store";
 import { effectiveDue, formatBytes, relativeDay } from "../lib/format";
 import { searchAll } from "../lib/search";
 import { sendNotification } from "../lib/notify";
+import { checkForUpdates } from "../lib/updater";
 import { Badge, Button, IconButton, Input, Modal, Spinner, ToastViewport } from "./ui";
 import { Onboarding } from "./Onboarding";
 import type { SearchHit } from "../lib/types";
@@ -95,6 +96,7 @@ export function AppShell() {
   const location = useLocation();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const overdueCount = state.reminders.filter(
@@ -281,11 +283,42 @@ export function AppShell() {
               variant="ghost"
               size="sm"
               className="flex-1 justify-start px-2 text-faint"
-              onClick={() => {
-                store.toast("Checking for updates is not available in this build. Download new releases from GitHub.", "info");
+              loading={checkingUpdates}
+              onClick={async () => {
+                if (checkingUpdates) return;
+                setCheckingUpdates(true);
+                try {
+                  const result = await checkForUpdates();
+                  switch (result.kind) {
+                    case "unavailable":
+                      store.toast(
+                        "Update checks are only available in the desktop app. Download new releases from GitHub.",
+                        "info",
+                      );
+                      break;
+                    case "up-to-date":
+                      store.toast(
+                        result.currentVersion
+                          ? `You're on the latest version (${result.currentVersion}).`
+                          : "You're on the latest version.",
+                      );
+                      break;
+                    case "available":
+                      store.toast(
+                        `Version ${result.version} is available. Download it from GitHub Releases.`,
+                        "info",
+                      );
+                      break;
+                    case "error":
+                      store.toast(result.message, "error");
+                      break;
+                  }
+                } finally {
+                  setCheckingUpdates(false);
+                }
               }}
             >
-              <span className="text-2xs">Check for updates</span>
+              <span className="text-2xs">{checkingUpdates ? "Checking for updates…" : "Check for updates"}</span>
             </Button>
           </div>
         </div>

@@ -150,19 +150,30 @@ interface FieldProps {
 }
 
 export function Field({ label, htmlFor, hint, error, required, children, className }: FieldProps) {
-  // Build aria-describedby pointing at hint/error text IDs.
-  const describedBy = [hint ? `${htmlFor}-hint` : null, error ? `${htmlFor}-error` : null]
-    .filter(Boolean)
-    .join(" ");
-  // Forward aria-required and aria-describedby to the input child.
-  const child = children;
-  const enhanced = React.isValidElement(child)
-    ? React.cloneElement(child as React.ReactElement, {
-        "aria-required": required || undefined,
-        "aria-invalid": error ? true : undefined,
-        "aria-describedby": describedBy || undefined,
-      })
-    : child;
+  // Hint/error ids only exist when the field has an id to derive them from.
+  const hintId = htmlFor ? `${htmlFor}-hint` : undefined;
+  const errorId = htmlFor ? `${htmlFor}-error` : undefined;
+  const describedBy = [hint && hintId, error && errorId].filter(Boolean).join(" ");
+  // Only a single host element can receive the forwarded aria props. Fragments,
+  // arrays of children and text nodes are rendered untouched: cloning them
+  // would warn and attach the attributes to a node that cannot accept them.
+  const canForward =
+    React.isValidElement(children) && children.type !== React.Fragment;
+  let enhanced: ReactNode = children;
+  if (canForward) {
+    const element = children as React.ReactElement<{
+      "aria-required"?: boolean;
+      "aria-invalid"?: boolean;
+      "aria-describedby"?: string;
+    }>;
+    const existingDescribedBy = element.props["aria-describedby"];
+    enhanced = React.cloneElement(element, {
+      "aria-required": required ? true : undefined,
+      "aria-invalid": error ? true : undefined,
+      "aria-describedby":
+        [existingDescribedBy, describedBy].filter(Boolean).join(" ") || undefined,
+    });
+  }
   return (
     <div className={className}>
       {/* Accessible label: always have an associated label element; asterisk is visually
@@ -179,9 +190,9 @@ export function Field({ label, htmlFor, hint, error, required, children, classNa
       </label>
       {enhanced}
       {/* Connected hint/error text. */}
-      {hint && <p className="field-hint" id={`${htmlFor}-hint`}>{hint}</p>}
+      {hint && <p className="field-hint" id={hintId}>{hint}</p>}
       {error && (
-        <p className="mt-1.5 flex items-center gap-1 text-xs text-danger" role="alert" id={`${htmlFor}-error`}>
+        <p className="mt-1.5 flex items-center gap-1 text-xs text-danger" role="alert" id={errorId}>
           <AlertTriangle className="size-3.5" aria-hidden />
           {error}
         </p>

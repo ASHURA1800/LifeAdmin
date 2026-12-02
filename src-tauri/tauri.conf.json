@@ -29,14 +29,17 @@
     }
   },
   "plugins": {
-    "updater": {
-      "endpoints": [],
-      "pubkey": ""
-    }
+          "updater": {
+        "endpoints": [
+          "https://github.com/ASHURA1800/LifeAdmin/releases/latest/download/latest.json"
+        ],
+        "pubkey": ""
+      }
   },
   "bundle": {
     "active": true,
     "targets": ["deb", "appimage", "rpm"],
+    "createUpdaterArtifacts": true,
     "category": "Productivity",
     "shortDescription": "Offline-first personal life management",
     "longDescription": "LifeAdmin keeps documents, reminders, bills, subscriptions, warranties and private records in one quiet, local-first place.",
@@ -50,26 +53,6 @@
     "linux": {
       "deb": {
         "section": "utils"
-      }
-    },
-    "sign": {
-      "appimage": {
-        "gpg": {
-          "keyId": "",
-          "password": ""
-        }
-      },
-      "deb": {
-        "gpg": {
-          "keyId": "",
-          "password": ""
-        }
-      },
-      "rpm": {
-        "gpg": {
-          "keyId": "",
-          "password": ""
-        }
       }
     }
   }
