@@ -127,10 +127,10 @@ Users must manually download new releases from GitHub. This is deliberate:
    service worker.
 
    Maintainers: `src-tauri/tauri.conf.json` points the updater at the latest GitHub release's
-   `latest.json`. Its `plugins.updater.pubkey` must be filled with the public half of the key in
-   `TAURI_SIGNING_PRIVATE_KEY` before a release can verify updates; until then the button reports
-   that this build cannot verify releases. `bundle.createUpdaterArtifacts` is enabled so signed
-   update artifacts are produced by `tauri build`.
+   `latest.json` and embeds the updater public key. The matching private key lives only in the
+   repository's `TAURI_SIGNING_PRIVATE_KEY` secret (no password), so `tauri build` signs update
+   artifacts and every installed app verifies them before offering an update.
+   `bundle.createUpdaterArtifacts` is enabled so those signed artifacts are produced.
 4. **Format versioning protects downgrades** — the vault and backup `version` fields mean an older
    build will refuse a newer-format vault/backup with a clear message instead of corrupting data or
    blaming the passphrase.
