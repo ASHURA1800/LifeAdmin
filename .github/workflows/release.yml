@@ -160,6 +160,10 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+      GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+      MINISIGN_PRIVATE_KEY: ${{ secrets.MINISIGN_PRIVATE_KEY }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -189,13 +193,15 @@ jobs:
       - name: Import GPG key
         if: env.GPG_PRIVATE_KEY != ''
         run: |
-          echo "${{ secrets.GPG_PRIVATE_KEY }}" | gpg --batch --import
-          echo "${{ secrets.GPG_PASSPHRASE }}" | gpg --batch --pinentry-mode loopback --passphrase-fd 0 --import
+          echo "$GPG_PRIVATE_KEY" | gpg --batch --import
+          gpg --list-secret-keys --with-colons | grep -q '^sec' || {
+            echo "no usable GPG secret key was imported"; exit 1; }
 
       - name: Import minisign key
         if: env.MINISIGN_PRIVATE_KEY != ''
         run: |
-          echo "${{ secrets.MINISIGN_PRIVATE_KEY }}" | base64 -d > ~/.minisign/minisign.key
+          mkdir -p ~/.minisign
+          echo "$MINISIGN_PRIVATE_KEY" | base64 -d > ~/.minisign/minisign.key
           chmod 600 ~/.minisign/minisign.key
 
       - name: Sign installer artifacts (GPG)
@@ -265,17 +271,22 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: release
+    env:
+      GPG_PUBLIC_KEY: ${{ secrets.GPG_PUBLIC_KEY }}
+      MINISIGN_PUBLIC_KEY: ${{ secrets.MINISIGN_PUBLIC_KEY }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
 
       - name: Download release assets
-        uses: dsaltares/fetch-gh-release-assets@1.1.1
-        with:
-          repo: ${{ github.repository }}
-          version: ${{ github.ref_name }}
-          path: ./release-assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download "${{ github.ref_name }}" \
+            --repo "${{ github.repository }}" \
+            --dir release-assets
+          ls -l release-assets
 
       - name: Install verification tools
         run: |
@@ -290,7 +301,8 @@ jobs:
       - name: Import minisign public key
         if: env.MINISIGN_PUBLIC_KEY != ''
         run: |
-          echo "${{ secrets.MINISIGN_PUBLIC_KEY }}" > ~/.minisign/minisign.pub
+          mkdir -p ~/.minisign
+          echo "$MINISIGN_PUBLIC_KEY" > ~/.minisign/minisign.pub
           chmod 644 ~/.minisign/minisign.pub
 
       - name: Verify SHA256SUMS
