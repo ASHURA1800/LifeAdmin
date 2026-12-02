@@ -20,17 +20,14 @@
 import { spawnSync } from "node:child_process";
 import { createHash, createPublicKey, verify as verifySignature } from "node:crypto";
 import {
-  copyFileSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PLATFORMS, buildManifest, hostPlatform, walkFiles } from "./release-manifest.mjs";
@@ -115,25 +112,39 @@ function normalizeMacArtifacts() {
   }
 }
 
+/**
+ * Verify SHA256SUMS.txt in pure Node so the dry run works on Windows and macOS
+ * too. Mirrors `sha256sum -c` from a flat directory: every listed file must be
+ * present under its basename and hash to the recorded digest.
+ */
 function checkChecksums(dir, artifacts) {
-  const sums = readFileSync(join(dir, "SHA256SUMS.txt"), "utf8").trim().split("\n");
-  for (const artifact of artifacts) {
-    const name = basename(artifact);
-    const line = sums.find((entry) => entry.endsWith(`  ${name}`));
-    if (!line) {
-      fail(`SHA256SUMS.txt has no entry for ${name}`);
+  const entries = new Map();
+  for (const line of readFileSync(join(dir, "SHA256SUMS.txt"), "utf8").split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const match = trimmed.match(/^([0-9a-f]{64})\s+\*?(.+)$/i);
+    if (!match) {
+      fail(`Unparseable line in SHA256SUMS.txt: ${trimmed}`);
       continue;
     }
-    const expected = createHash("sha256").update(readFileSync(artifact)).digest("hex");
-    if (line.split("  ")[0] !== expected) fail(`SHA256SUMS.txt digest mismatch for ${name}`);
+    entries.set(match[2].trim(), match[1].toLowerCase());
   }
-  const flat = mkdtempSync(join(tmpdir(), "lifeadmin-flat-"));
-  try {
-    for (const artifact of artifacts) copyFileSync(artifact, join(flat, basename(artifact)));
-    copyFileSync(join(dir, "SHA256SUMS.txt"), join(flat, "SHA256SUMS.txt"));
-    run("sha256sum", ["-c", "SHA256SUMS.txt"], { cwd: flat });
-  } finally {
-    rmSync(flat, { recursive: true, force: true });
+
+  for (const [name, expected] of entries) {
+    const artifact = artifacts.find((file) => basename(file) === name);
+    if (!artifact) {
+      fail(`SHA256SUMS.txt lists ${name}, which is not in the asset set`);
+      continue;
+    }
+    const actual = createHash("sha256").update(readFileSync(artifact)).digest("hex");
+    if (actual !== expected) fail(`checksum mismatch for ${name}`);
+    else console.log(`checksum OK  ${name}`);
+  }
+
+  for (const artifact of artifacts) {
+    if (!entries.has(basename(artifact))) {
+      fail(`SHA256SUMS.txt has no entry for ${basename(artifact)}`);
+    }
   }
 }
 

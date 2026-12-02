@@ -167,8 +167,14 @@ bun run release:dry-run --assets-dir ./downloaded-release-assets --tag v1.0.1
 
 That mode writes a merged `latest.json`, requires `linux-x86_64`, `windows-x86_64`, `darwin-x86_64`
 and `darwin-aarch64`, verifies each platform's signature, rejects duplicate asset names, and
-checksums every installer. GPG/minisign `.asc`/`.minisig` files are produced only by the workflow,
-so they are not expected locally.
+checksums every installer. Checksums are verified in Node, so the script runs on Windows and macOS
+without a `sha256sum` binary. GPG/minisign `.asc`/`.minisig` files are produced only by the
+workflow, so they are not expected locally.
+
+The **Release dry run** workflow (`.github/workflows/release-dry-run.yml`, manual dispatch) runs the
+same script on Linux, Windows and macOS runners with the signing secret. It builds, signs and
+verifies each platform's artifacts and uploads the `latest.json`/`SHA256SUMS.txt` output as an
+artifact; it never creates or publishes a release.
 
 ### Release matrix
 

@@ -25,6 +25,8 @@ const command = existsSync(localCli) ? localCli : process.platform === "win32" ?
 const result = spawnSync(command, ["build", ...process.argv.slice(2)], {
   cwd: root,
   stdio: "inherit",
+  // A .cmd shim on Windows can only be started through the shell.
+  shell: process.platform === "win32",
   env: { ...process.env, RUSTFLAGS: rustflags },
 });
 
