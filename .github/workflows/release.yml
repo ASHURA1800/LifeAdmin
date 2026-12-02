@@ -90,10 +90,10 @@ jobs:
               return entry.isDirectory() ? walk(full) : [full];
             });
             const archive = fs.existsSync(bundle)
-              ? walk(bundle).find((file) => file.endsWith(".AppImage.tar.gz"))
+              ? walk(bundle).find((file) => file.endsWith(".AppImage"))
               : undefined;
             if (!archive) {
-              console.error("::error::No AppImage updater artifact found. Check bundle.createUpdaterArtifacts and TAURI_SIGNING_PRIVATE_KEY.");
+              console.error("::error::No AppImage found. Check the appimage bundle target and TAURI_SIGNING_PRIVATE_KEY.");
               process.exit(1);
             }
             const signatureFile = archive + ".sig";
@@ -125,8 +125,11 @@ jobs:
           echo "artifacts<<EOF" >> $GITHUB_OUTPUT
           echo "$ARTIFACTS" >> $GITHUB_OUTPUT
           echo "EOF" >> $GITHUB_OUTPUT
+          # Later steps read this file: a multi-line value interpolated into a
+          # `for ... in` list would be a syntax error.
+          printf '%s\n' "$ARTIFACTS" > artifacts.txt
           echo "Found artifacts:"
-          echo "$ARTIFACTS"
+          cat artifacts.txt
 
       - name: Install signing tools
         run: |
@@ -148,26 +151,29 @@ jobs:
       - name: Sign artifacts (GPG)
         if: env.GPG_PRIVATE_KEY != ''
         run: |
-          for artifact in ${{ steps.artifacts.outputs.artifacts }}; do
+          while IFS= read -r artifact; do
             echo "Signing $artifact with GPG..."
             gpg --batch --yes --pinentry-mode loopback \
               --passphrase "${{ secrets.GPG_PASSPHRASE }}" \
               --armor --detach-sign "$artifact"
-          done
+          done < artifacts.txt
 
       - name: Sign artifacts (minisign)
         if: env.MINISIGN_PRIVATE_KEY != ''
         run: |
-          for artifact in ${{ steps.artifacts.outputs.artifacts }}; do
+          while IFS= read -r artifact; do
             echo "Signing $artifact with minisign..."
             minisign -Sm "$artifact" -s ~/.minisign/minisign.key
-          done
+          done < artifacts.txt
 
       - name: Generate SHA256SUMS
         run: |
-          for artifact in ${{ steps.artifacts.outputs.artifacts }}; do
-            sha256sum "$artifact" >> SHA256SUMS.txt
-          done
+          # Hash by basename so the checksums still resolve after the assets are
+          # downloaded flat into a release directory by the verify job.
+          while IFS= read -r artifact; do
+            SUM=$(cd "$(dirname "$artifact")" && sha256sum "$(basename "$artifact")")
+            echo "$SUM" >> SHA256SUMS.txt
+          done < artifacts.txt
           cat SHA256SUMS.txt
 
       - name: Sign SHA256SUMS (GPG)
@@ -194,8 +200,8 @@ jobs:
             ${{ steps.artifacts.outputs.artifacts }}
             ${{ steps.artifacts.outputs.artifacts }}.asc
             ${{ steps.artifacts.outputs.artifacts }}.minisig
-            src-tauri/target/release/bundle/**/*.AppImage.tar.gz
-            src-tauri/target/release/bundle/**/*.AppImage.tar.gz.sig
+            src-tauri/target/release/bundle/**/*.AppImage
+            src-tauri/target/release/bundle/**/*.AppImage.sig
             latest.json
             SHA256SUMS.txt
             SHA256SUMS.txt.asc
