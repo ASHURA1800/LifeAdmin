@@ -1,6 +1,6 @@
 [package]
 name = "lifeadmin"
-version = "1.0.0"
+version = "1.0.1"
 description = "LifeAdmin — offline-first personal life management"
 authors = ["LifeAdmin"]
 edition = "2021"
