@@ -19,14 +19,23 @@ const prefixes = [...new Set([homedir(), cargoHome, root])].filter(Boolean);
 const remap = prefixes.map((prefix) => `--remap-path-prefix=${prefix}=.`).join(" ");
 const rustflags = [process.env.RUSTFLAGS, remap].filter(Boolean).join(" ");
 
-const localCli = resolve(root, "node_modules", ".bin", process.platform === "win32" ? "tauri.cmd" : "tauri");
-const command = existsSync(localCli) ? localCli : process.platform === "win32" ? "tauri.cmd" : "tauri";
+const isWindows = process.platform === "win32";
+const binDir = resolve(root, "node_modules", ".bin");
+// Bun installs a .exe shim on Windows, npm-style installs a .cmd wrapper.
+const cliNames = isWindows ? ["tauri.exe", "tauri.cmd", "tauri.bat", "tauri"] : ["tauri"];
+const localCli = cliNames.map((name) => resolve(binDir, name)).find((path) => existsSync(path));
+const command = localCli ?? "tauri";
+
+/** Windows only runs .cmd/.bat shims through cmd.exe; .exe can be spawned directly. */
+function clientNeedsShell(path) {
+  return /\.(?:cmd|bat)$/i.test(path);
+}
 
 const result = spawnSync(command, ["build", ...process.argv.slice(2)], {
   cwd: root,
   stdio: "inherit",
-  // A .cmd shim on Windows can only be started through the shell.
-  shell: process.platform === "win32",
+  // A .cmd/.bat shim on Windows can only be started through the shell.
+  shell: isWindows && clientNeedsShell(command),
   env: { ...process.env, RUSTFLAGS: rustflags },
 });
 
