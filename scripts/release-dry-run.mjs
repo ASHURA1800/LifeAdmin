@@ -2,18 +2,20 @@
 /**
  * Rerunnable release dry run.
  *
- * Builds every bundle target with the updater signing key, then runs the same
- * manifest and checksum generators the release workflow uses, verifies the
- * updater signature against the embedded public key, checks the checksums the
- * way the verify job does, and confirms the upload list in release.yml has no
- * missing or duplicate assets.
+ * Default mode builds every bundle target for this machine with the updater
+ * signing key, then generates and verifies `latest.json` and SHA256SUMS.
+ *
+ * `--assets-dir` mode validates an already-built asset set — for example the
+ * artifacts downloaded from a CI run on all four matrix platforms. It writes a
+ * merged `latest.json`, checksums it, and verifies every platform signature
+ * against the embedded public key.
  *
  * Usage:
  *   TAURI_SIGNING_PRIVATE_KEY=/path/to/updater.key bun run release:dry-run
- *   bun run release:dry-run --skip-build          # reuse existing artifacts
- *   bun run release:dry-run --tag v1.2.3 --repo owner/repo
+ *   bun run release:dry-run --skip-build
+ *   bun run release:dry-run --assets-dir ./downloaded-release-assets --tag v1.2.3
  *
- * Everything is written under .qa/release-dry-run (gitignored).
+ * Outputs go to .qa/release-dry-run (gitignored).
  */
 import { spawnSync } from "node:child_process";
 import { createHash, createPublicKey, verify as verifySignature } from "node:crypto";
@@ -24,17 +26,19 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { PLATFORMS, buildManifest, hostPlatform, walkFiles } from "./release-manifest.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const bundleDir = join(root, "src-tauri", "target", "release", "bundle");
 const outDir = join(root, ".qa", "release-dry-run");
-const workflowPath = join(root, ".github", "workflows", "release.yml");
+const confPath = join(root, "src-tauri", "tauri.conf.json");
 
 const args = process.argv.slice(2);
 const hasFlag = (name) => args.includes(`--${name}`);
@@ -51,112 +55,64 @@ function fail(message) {
 
 function run(command, commandArgs, options = {}) {
   console.log(`\n$ ${command} ${commandArgs.join(" ")}`.trim());
-  const result = spawnSync(command, commandArgs, {
-    cwd: root,
-    stdio: "inherit",
-    ...options,
-  });
+  const result = spawnSync(command, commandArgs, { cwd: root, stdio: "inherit", ...options });
   if (result.error) throw result.error;
-  if (result.status !== 0) {
-    throw new Error(`${command} exited with ${result.status}`);
-  }
-}
-
-function walk(dir) {
-  if (!existsSync(dir)) return [];
-  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-    const full = join(dir, entry.name);
-    if (entry.isDirectory() && (entry.name === "node_modules" || entry.name === ".git")) return [];
-    return entry.isDirectory() ? walk(full) : [full];
-  });
+  if (result.status !== 0) throw new Error(`${command} exited with ${result.status}`);
 }
 
 function configVersion() {
-  return JSON.parse(readFileSync(join(root, "src-tauri", "tauri.conf.json"), "utf8")).version;
+  return JSON.parse(readFileSync(confPath, "utf8")).version;
 }
 
 function repository() {
   if (process.env.GITHUB_REPOSITORY) return process.env.GITHUB_REPOSITORY;
   const remote = spawnSync("git", ["remote", "get-url", "origin"], { cwd: root, encoding: "utf8" });
-  const match = remote.stdout?.trim().match(/github\.com[:/]([^/]+\/[^/.]+)/);
-  return match?.[1];
+  return remote.stdout?.trim().match(/github\.com[:/]([^/]+\/[^/.]+)/)?.[1];
 }
 
-function globToRegExp(pattern) {
-  let out = "^";
-  for (let i = 0; i < pattern.length; i += 1) {
-    const char = pattern[i];
-    if (char === "*" && pattern[i + 1] === "*") {
-      out += ".*";
-      i += 1;
-      if (pattern[i + 1] === "/") i += 1;
-    } else if (char === "*") {
-      out += "[^/]*";
-    } else if (char === "?") {
-      out += "[^/]";
-    } else {
-      out += char.replace(/[.+^${}()|[\]\\]/g, "\\$&");
-    }
-  }
-  return new RegExp(`${out}$`);
-}
-
-/** Read the `files:` list of the "Create release" step and expand it. */
-function uploadList(artifacts) {
-  if (!existsSync(workflowPath)) return [];
-  const lines = readFileSync(workflowPath, "utf8").split("\n");
-  const start = lines.findIndex((line) => line.trim() === "files: |");
-  if (start === -1) return [];
-  const entries = [];
-  for (let i = start + 1; i < lines.length; i += 1) {
-    const line = lines[i];
-    if (line.trim() !== "" && !line.startsWith("            ")) break;
-    const value = line.trim();
-    if (!value) continue;
-    if (value.includes("${{ steps.artifacts.outputs.artifacts }}")) {
-      for (const artifact of artifacts) entries.push(value.replace("${{ steps.artifacts.outputs.artifacts }}", artifact));
-    } else {
-      entries.push(value);
-    }
-  }
-
-  const files = walk(root).map((file) => relative(root, file));
-  const resolved = [];
-  for (const entry of entries) {
-    if (entry.includes("*")) {
-      const matcher = globToRegExp(entry);
-      resolved.push(...files.filter((file) => matcher.test(file)));
-    } else {
-      resolved.push(entry);
-    }
-  }
-  return resolved;
-}
-
-function verifyUpdaterSignature(appImage, signaturePath) {
-  const conf = JSON.parse(readFileSync(join(root, "src-tauri", "tauri.conf.json"), "utf8"));
+/** Verify a Tauri-minisign signature against the pubkey embedded in the app. */
+function verifyUpdaterSignature(artifact, signaturePath) {
+  const conf = JSON.parse(readFileSync(confPath, "utf8"));
   const pub = Buffer.from(conf.plugins.updater.pubkey, "base64").toString().split("\n")[1].trim();
   const pubBytes = Buffer.from(pub, "base64");
   let signatureText = readFileSync(signaturePath, "utf8").trim();
-  if (!signatureText.includes("signature")) signatureText = Buffer.from(signatureText, "base64").toString();
+  if (!signatureText.includes("signature")) {
+    signatureText = Buffer.from(signatureText, "base64").toString();
+  }
   const signatureLine = signatureText
     .split("\n")
     .find((line) => line && !line.startsWith("untrusted") && !line.startsWith("trusted"));
-  if (!signatureLine) throw new Error("signature file has no signature line");
+  if (!signatureLine) throw new Error(`no signature line in ${basename(signaturePath)}`);
   const signature = Buffer.from(signatureLine, "base64");
   if (!pubBytes.subarray(2, 10).equals(signature.subarray(2, 10))) {
-    throw new Error("signature key id does not match the embedded public key");
+    throw new Error(`signature key id in ${basename(signaturePath)} does not match the embedded key`);
   }
   const key = createPublicKey({
     key: Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), pubBytes.subarray(10, 42)]),
     format: "der",
     type: "spki",
   });
-  const digest = createHash("blake2b512").update(readFileSync(appImage)).digest();
+  const digest = createHash("blake2b512").update(readFileSync(artifact)).digest();
   if (!verifySignature(null, digest, key, signature.subarray(10, 74))) {
-    throw new Error("signature does not verify against the AppImage");
+    throw new Error(`signature does not verify against ${basename(artifact)}`);
   }
   return pubBytes.subarray(2, 10).toString("hex");
+}
+
+/** Match the workflow: macOS updater archives carry their architecture in the name. */
+function normalizeMacArtifacts() {
+  const dir = join(bundleDir, "macos");
+  if (!existsSync(dir)) return;
+  const arch = process.arch === "arm64" ? "aarch64" : "x64";
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith(".app.tar.gz")) continue;
+    if (name.endsWith("_x64.app.tar.gz") || name.endsWith("_aarch64.app.tar.gz")) continue;
+    const base = name.slice(0, -".app.tar.gz".length);
+    const target = `${base}_${arch}.app.tar.gz`;
+    renameSync(join(dir, name), join(dir, target));
+    const signature = join(dir, `${name}.sig`);
+    if (existsSync(signature)) renameSync(signature, join(dir, `${target}.sig`));
+  }
 }
 
 function checkChecksums(dir, artifacts) {
@@ -168,12 +124,12 @@ function checkChecksums(dir, artifacts) {
       fail(`SHA256SUMS.txt has no entry for ${name}`);
       continue;
     }
-    const expected = createHash("sha256").update(readFileSync(join(root, artifact))).digest("hex");
+    const expected = createHash("sha256").update(readFileSync(artifact)).digest("hex");
     if (line.split("  ")[0] !== expected) fail(`SHA256SUMS.txt digest mismatch for ${name}`);
   }
   const flat = mkdtempSync(join(tmpdir(), "lifeadmin-flat-"));
   try {
-    for (const artifact of artifacts) copyFileSync(join(root, artifact), join(flat, basename(artifact)));
+    for (const artifact of artifacts) copyFileSync(artifact, join(flat, basename(artifact)));
     copyFileSync(join(dir, "SHA256SUMS.txt"), join(flat, "SHA256SUMS.txt"));
     run("sha256sum", ["-c", "SHA256SUMS.txt"], { cwd: flat });
   } finally {
@@ -184,79 +140,116 @@ function checkChecksums(dir, artifacts) {
 const tag = arg("tag") || `v${configVersion()}`;
 const repo = arg("repo") || repository();
 const skipBuild = hasFlag("skip-build");
+const assetsDir = arg("assets-dir") ? resolve(root, arg("assets-dir")) : undefined;
+const required = (arg("require") || "")
+  .split(",")
+  .map((value) => value.trim())
+  .filter(Boolean);
 
 if (!repo) {
   console.error("Could not determine the repository. Pass --repo owner/repo.");
   process.exit(1);
 }
-if (!skipBuild && !process.env.TAURI_SIGNING_PRIVATE_KEY) {
+if (!assetsDir && !skipBuild && !process.env.TAURI_SIGNING_PRIVATE_KEY) {
   console.error("TAURI_SIGNING_PRIVATE_KEY must be set to build signed updater artifacts.");
   process.exit(1);
 }
 
+const targetDir = assetsDir || bundleDir;
+const requiredPlatforms =
+  required.length > 0
+    ? required
+    : assetsDir
+      ? PLATFORMS.map((platform) => platform.key)
+      : [hostPlatform()].filter(Boolean);
+
 console.log(`Release dry run: ${tag} (${repo})`);
+console.log(
+  assetsDir
+    ? `Validating asset set in ${relative(root, assetsDir)}`
+    : `Building ${requiredPlatforms.join(", ") || "this platform"}`,
+);
 mkdirSync(outDir, { recursive: true });
 
 try {
-  if (skipBuild) {
-    console.log("\nSkipping build (--skip-build); using existing artifacts.");
-  } else {
+  if (!assetsDir && !skipBuild) {
     rmSync(join(root, "latest.json"), { force: true });
     run("bun", ["run", "tauri:build"]);
+    if (process.platform === "darwin") normalizeMacArtifacts();
+  } else if (skipBuild) {
+    console.log("\nSkipping build (--skip-build); using existing artifacts.");
   }
 
-  const artifacts = walk(bundleDir)
-    .filter((file) => file.endsWith(".AppImage") || file.endsWith(".deb") || file.endsWith(".rpm"))
-    .map((file) => relative(root, file));
-  if (artifacts.length === 0) throw new Error(`No bundles found under ${bundleDir}`);
+  const INSTALLER = /\.(AppImage|deb|rpm|exe|msi|dmg)$|_x64\.app\.tar\.gz$|_aarch64\.app\.tar\.gz$/i;
+  const allAssets = walkFiles(targetDir).filter((file) => INSTALLER.test(file));
+  const installers = allAssets.filter((file) => PLATFORMS.some((platform) => platform.match(file)));
+  if (installers.length === 0) throw new Error(`No updater artifacts found under ${targetDir}`);
+
+  const names = new Map();
+  for (const file of allAssets) {
+    const name = basename(file);
+    names.set(name, (names.get(name) ?? 0) + 1);
+  }
+  for (const [name, count] of names) {
+    if (count > 1) fail(`Asset name ${name} appears ${count} times`);
+  }
 
   const artifactsFile = join(outDir, "artifacts.txt");
-  writeFileSync(artifactsFile, `${artifacts.join("\n")}\n`);
-  console.log(`\nArtifacts:\n${artifacts.map((file) => `  ${file}`).join("\n")}`);
+  writeFileSync(
+    artifactsFile,
+    `${allAssets.map((file) => relative(root, file)).join("\n")}\n`,
+  );
 
-  run(process.execPath, ["scripts/release-manifest.mjs", "--tag", tag, "--repo", repo, "--out", join(outDir, "latest.json")]);
-  run(process.execPath, ["scripts/release-checksums.mjs", "--from", relative(root, artifactsFile), "--out", join(outDir, "SHA256SUMS.txt")]);
+  run(process.execPath, [
+    "scripts/release-manifest.mjs",
+    "--tag",
+    tag,
+    "--repo",
+    repo,
+    "--dir",
+    relative(root, targetDir),
+    "--require",
+    requiredPlatforms.join(","),
+    "--out",
+    join(outDir, "latest.json"),
+  ]);
+  run(process.execPath, [
+    "scripts/release-checksums.mjs",
+    "--dir",
+    relative(root, targetDir),
+    "--out",
+    join(outDir, "SHA256SUMS.txt"),
+  ]);
 
   const manifest = JSON.parse(readFileSync(join(outDir, "latest.json"), "utf8"));
-  const appImage = artifacts.find((file) => file.endsWith(".AppImage"));
-  const appImageSig = `${appImage}.sig`;
-  if (!existsSync(join(root, appImageSig))) fail("AppImage signature is missing.");
-
-  if (manifest.version !== tag.replace(/^v/, "")) fail(`latest.json version ${manifest.version} does not match tag ${tag}`);
-  if (basename(manifest.platforms["linux-x86_64"].url) !== basename(appImage)) {
-    fail("latest.json URL does not point at the built AppImage");
-  }
-  const manifestSignature = manifest.platforms["linux-x86_64"].signature.trim();
-  if (manifestSignature !== readFileSync(join(root, appImageSig), "utf8").trim()) {
-    fail("latest.json signature differs from the .sig file");
+  if (manifest.version !== tag.replace(/^v/, "")) {
+    fail(`latest.json version ${manifest.version} does not match tag ${tag}`);
   }
 
-  const keyId = verifyUpdaterSignature(join(root, appImage), join(root, appImageSig));
-  console.log(`\nUpdater signature verifies against the embedded key (${keyId}).`);
-
-  checkChecksums(outDir, artifacts);
-
-  const uploads = uploadList(artifacts);
-  const seen = new Map();
-  for (const file of uploads) {
-    const name = basename(file);
-    seen.set(name, (seen.get(name) ?? 0) + 1);
-    const generated = existsSync(join(outDir, name));
-    if (!existsSync(join(root, file)) && !generated) {
-      if (name.endsWith(".asc") || name.endsWith(".minisig")) {
-        console.log(`SKIP  ${name} (needs the GPG/minisign secret)`);
-      } else {
-        fail(`Release upload lists missing file ${file}`);
-      }
+  for (const [platform, entry] of Object.entries(manifest.platforms)) {
+    const asset = installers.find((file) => basename(file) === basename(entry.url));
+    if (!asset) {
+      fail(`${platform}: latest.json points at ${basename(entry.url)}, which is not in the asset set`);
+      continue;
+    }
+    const signaturePath = `${asset}.sig`;
+    if (!existsSync(signaturePath)) {
+      fail(`${platform}: missing ${basename(signaturePath)}`);
+      continue;
+    }
+    if (entry.signature.trim() !== readFileSync(signaturePath, "utf8").trim()) {
+      fail(`${platform}: latest.json signature differs from ${basename(signaturePath)}`);
+      continue;
+    }
+    try {
+      const keyId = verifyUpdaterSignature(asset, signaturePath);
+      console.log(`${platform}: signature verifies (${basename(asset)}, key ${keyId})`);
+    } catch (error) {
+      fail(`${platform}: ${error.message}`);
     }
   }
-  const duplicates = [...seen].filter(([, count]) => count > 1);
-  for (const [name, count] of duplicates) {
-    fail(`Release uploads ${name} ${count} times`);
-  }
-  console.log(
-    `\nUpload list: ${seen.size} distinct assets, ${duplicates.length} duplicate${duplicates.length === 1 ? "" : "s"}.`,
-  );
+
+  checkChecksums(outDir, allAssets);
 } catch (error) {
   fail(error instanceof Error ? error.message : String(error));
 }
@@ -267,4 +260,6 @@ if (failures.length > 0) {
   console.error(`\nRelease dry run FAILED (${failures.length} problem${failures.length === 1 ? "" : "s"}).`);
   process.exit(1);
 }
-console.log(`\nRelease dry run passed. Outputs in ${relative(root, outDir)}/`);
+console.log(
+  `\nRelease dry run passed for ${requiredPlatforms.join(", ") || "host platform"}. Outputs in ${relative(root, outDir)}/`,
+);

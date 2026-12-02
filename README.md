@@ -129,7 +129,7 @@ Users must manually download new releases from GitHub. This is deliberate:
    Maintainers: `src-tauri/tauri.conf.json` points the updater at the latest GitHub release's
    `latest.json` and embeds the updater public key. The matching private key lives only in the
    repository's `TAURI_SIGNING_PRIVATE_KEY` secret (no password), so `tauri build` signs update
-   artifacts and every installed app verifies them before offering an update.
+   artifacts on every platform and every installed app verifies them before offering an update.
    `bundle.createUpdaterArtifacts` is enabled so those signed artifacts are produced.
 4. **Format versioning protects downgrades** — the vault and backup `version` fields mean an older
    build will refuse a newer-format vault/backup with a clear message instead of corrupting data or
@@ -154,23 +154,48 @@ bun run release:dry-run --skip-build   # reuse the artifacts from the last build
 ```
 
 It bumps nothing on its own: set the version in `package.json`, `src-tauri/tauri.conf.json`,
-`src-tauri/Cargo.toml` and `src-tauri/Cargo.lock` first. The dry run then builds every configured
-bundle target (`deb`, `appimage`, `rpm`), writes `latest.json` and `SHA256SUMS.txt` under
-`.qa/release-dry-run/`, verifies the AppImage signature against the embedded public key, verifies
-the checksums the way the verify job does, and fails if `release.yml` would upload a missing or
-duplicate asset. GPG/minisign `.asc`/`.minisig` entries are reported as skipped unless those
-secrets exist.
+`src-tauri/Cargo.toml` and `src-tauri/Cargo.lock` first. The dry run then builds this platform's
+bundle targets (`all`: `.deb`/`.AppImage`/`.rpm` on Linux, NSIS/MSI on Windows, `.app`/`.dmg` on
+macOS), writes `latest.json` and `SHA256SUMS.txt` under `.qa/release-dry-run/`, verifies the updater
+signature against the embedded public key, and verifies the checksums the way the verify job does.
 
-The pipeline currently builds Linux installers only (`.deb`, `.AppImage`, `.rpm`); Windows and macOS
-would need their own build runners and a combined manifest entry for each platform.
+To check a full release set built by CI — all four matrix legs — point it at the downloaded assets:
+
+```bash
+bun run release:dry-run --assets-dir ./downloaded-release-assets --tag v1.0.1
+```
+
+That mode writes a merged `latest.json`, requires `linux-x86_64`, `windows-x86_64`, `darwin-x86_64`
+and `darwin-aarch64`, verifies each platform's signature, rejects duplicate asset names, and
+checksums every installer. GPG/minisign `.asc`/`.minisig` files are produced only by the workflow,
+so they are not expected locally.
+
+### Release matrix
+
+`.github/workflows/release.yml` builds four legs from one tag and merges them in a release job:
+
+| Platform | Runner | Build | Updater asset |
+| --- | --- | --- | --- |
+| `linux-x86_64` | `ubuntu-latest` | `.deb`, `.AppImage`, `.rpm` | `*.AppImage` |
+| `windows-x86_64` | `windows-latest` | NSIS setup, MSI | `*-setup.exe` |
+| `darwin-x86_64` | `macos-latest`, `--target x86_64-apple-darwin` | `.app`, `.dmg` | `*_x64.app.tar.gz` |
+| `darwin-aarch64` | `macos-latest`, `--target aarch64-apple-darwin` | `.app`, `.dmg` | `*_aarch64.app.tar.gz` |
+
+Every leg is signed with the updater key before upload. The release job downloads all four
+artifact sets, writes one `latest.json` containing every platform key, checksums the combined set,
+and attaches everything to the GitHub release. macOS updater archives are renamed to carry their
+architecture so the two builds cannot collide.
 
 ### Release verification
 
-Every release includes:
+Every release includes, for each platform the workflow builds:
 
 - `SHA256SUMS.txt` — SHA-256 checksums for all artifacts
-- `latest.json` — the signed updater manifest used by the manual update check
-- the `*.AppImage` updater bundle and its `.sig`
+- `latest.json` — the signed updater manifest with an entry for `linux-x86_64`,
+  `windows-x86_64`, `darwin-x86_64` and `darwin-aarch64`
+- Linux: `.AppImage` (+ `.sig`), `.deb`, `.rpm`
+- Windows: `*-setup.exe` (+ `.sig`), `.msi`
+- macOS: `*_x64.app.tar.gz` and `*_aarch64.app.tar.gz` (+ `.sig`), `.dmg`
 - `.asc` files — GPG detached signatures for each artifact and SHA256SUMS.txt
 
 
