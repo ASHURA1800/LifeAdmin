@@ -12,7 +12,8 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
-    "tauri:build": "bun scripts/build-desktop.mjs"
+    "tauri:build": "bun scripts/build-desktop.mjs",
+    "release:dry-run": "node scripts/release-dry-run.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.1.1",

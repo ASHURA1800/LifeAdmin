@@ -80,43 +80,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
       - name: Generate updater manifest
-        run: |
-          node -e '
-            const fs = require("fs");
-            const path = require("path");
-            const bundle = "src-tauri/target/release/bundle";
-            const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-              const full = path.join(dir, entry.name);
-              return entry.isDirectory() ? walk(full) : [full];
-            });
-            const archive = fs.existsSync(bundle)
-              ? walk(bundle).find((file) => file.endsWith(".AppImage"))
-              : undefined;
-            if (!archive) {
-              console.error("::error::No AppImage found. Check the appimage bundle target and TAURI_SIGNING_PRIVATE_KEY.");
-              process.exit(1);
-            }
-            const signatureFile = archive + ".sig";
-            if (!fs.existsSync(signatureFile)) {
-              console.error(`::error::Missing signature for ${archive}`);
-              process.exit(1);
-            }
-            const tag = process.env.GITHUB_REF_NAME;
-            const repo = process.env.GITHUB_REPOSITORY;
-            const manifest = {
-              version: tag.replace(/^v/, ""),
-              notes: `See the release notes for ${tag} on GitHub.`,
-              pub_date: new Date().toISOString(),
-              platforms: {
-                "linux-x86_64": {
-                  signature: fs.readFileSync(signatureFile, "utf8").trim(),
-                  url: `https://github.com/${repo}/releases/download/${tag}/${path.basename(archive)}`,
-                },
-              },
-            };
-            fs.writeFileSync("latest.json", JSON.stringify(manifest, null, 2));
-            console.log(fs.readFileSync("latest.json", "utf8"));
-          '
+        run: node scripts/release-manifest.mjs
 
       - name: Collect artifacts
         id: artifacts
@@ -167,14 +131,7 @@ jobs:
           done < artifacts.txt
 
       - name: Generate SHA256SUMS
-        run: |
-          # Hash by basename so the checksums still resolve after the assets are
-          # downloaded flat into a release directory by the verify job.
-          while IFS= read -r artifact; do
-            SUM=$(cd "$(dirname "$artifact")" && sha256sum "$(basename "$artifact")")
-            echo "$SUM" >> SHA256SUMS.txt
-          done < artifacts.txt
-          cat SHA256SUMS.txt
+        run: node scripts/release-checksums.mjs --from artifacts.txt
 
       - name: Sign SHA256SUMS (GPG)
         if: env.GPG_PRIVATE_KEY != ''
@@ -200,7 +157,6 @@ jobs:
             ${{ steps.artifacts.outputs.artifacts }}
             ${{ steps.artifacts.outputs.artifacts }}.asc
             ${{ steps.artifacts.outputs.artifacts }}.minisig
-            src-tauri/target/release/bundle/**/*.AppImage
             src-tauri/target/release/bundle/**/*.AppImage.sig
             latest.json
             SHA256SUMS.txt

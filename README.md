@@ -142,11 +142,35 @@ If you want update notifications, watch the GitHub repository (Releases → Watc
 To check for updates manually: open the sidebar → **More** → **Check for updates**. A toast will appear
 with the latest release version and notes if one is available.
 
+### Release dry run
+
+The release workflow and this script share the same manifest and checksum generators
+(`scripts/release-manifest.mjs`, `scripts/release-checksums.mjs`), so a local dry run checks exactly
+what a release would publish.
+
+```bash
+TAURI_SIGNING_PRIVATE_KEY=/path/to/updater.key bun run release:dry-run
+bun run release:dry-run --skip-build   # reuse the artifacts from the last build
+```
+
+It bumps nothing on its own: set the version in `package.json`, `src-tauri/tauri.conf.json`,
+`src-tauri/Cargo.toml` and `src-tauri/Cargo.lock` first. The dry run then builds every configured
+bundle target (`deb`, `appimage`, `rpm`), writes `latest.json` and `SHA256SUMS.txt` under
+`.qa/release-dry-run/`, verifies the AppImage signature against the embedded public key, verifies
+the checksums the way the verify job does, and fails if `release.yml` would upload a missing or
+duplicate asset. GPG/minisign `.asc`/`.minisig` entries are reported as skipped unless those
+secrets exist.
+
+The pipeline currently builds Linux installers only (`.deb`, `.AppImage`, `.rpm`); Windows and macOS
+would need their own build runners and a combined manifest entry for each platform.
+
 ### Release verification
 
 Every release includes:
 
 - `SHA256SUMS.txt` — SHA-256 checksums for all artifacts
+- `latest.json` — the signed updater manifest used by the manual update check
+- the `*.AppImage` updater bundle and its `.sig`
 - `.asc` files — GPG detached signatures for each artifact and SHA256SUMS.txt
 
 
