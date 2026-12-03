@@ -139,6 +139,8 @@ class LifeAdminStore {
   private loadError: string | null = null;
   private storage = { usage: 0, quota: 0 };
   private reminderTimer = new ReminderTimer();
+  /** Set while the current overdue episode has been audit-logged, so ticks do not spam the log. */
+  private reminderOverdueLogged = false;
   private listeners = new Set<() => void>();
   private snapshot: Snapshot;
 
@@ -733,7 +735,7 @@ class LifeAdminStore {
   }
 
   async enableEncryption(passphrase: string): Promise<void> {
-    if (!this.settings.paidTier) throw new Error("Zero-knowledge encryption requires a Pro subscription. Upgrade at Settings → Billing.");
+    if (!this.settings.paidTier) throw new Error("Zero-knowledge encryption requires a Pro subscription. Switch it on in Settings → Plan.");
     if (passphrase.length < 8) throw new Error("Use at least 8 characters.");
     const salt = newSalt();
     const key = await deriveKey(passphrase, salt);
@@ -951,7 +953,11 @@ class LifeAdminStore {
   /** Whether the last exported backup is stale; overdue checks are audit-logged. */
   checkBackupReminder(): boolean {
     const due = backupOverdue(this.settings.lastBackupAt, this.settings.backupReminderInterval, Date.now());
-    if (due) {
+    if (!due) {
+      this.reminderOverdueLogged = false;
+    } else if (!this.reminderOverdueLogged) {
+      // One entry per overdue episode, not one per timer tick.
+      this.reminderOverdueLogged = true;
       getAuditLog().record("settings", "backup-overdue", { detail: this.settings.backupReminderInterval });
     }
     return due;

@@ -51,7 +51,7 @@ jobs:
           components: rust-src
 
       - name: Install Linux system dependencies
-        if: runner.os == 'Linux' && !startsWith(matrix.name, 'android')
+        if: ${{ runner.os == 'Linux' && !startsWith(matrix.name, 'android') }}
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -112,7 +112,7 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Build and verify release artifacts (no publishing)
-        if: !startsWith(matrix.name, 'android')
+        if: ${{ !startsWith(matrix.name, 'android') }}
         run: bun run release:dry-run ${{ inputs.tag != '' && format('--tag {0}', inputs.tag) || '' }}
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -126,7 +126,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
       - name: Upload dry run output
-        if: !startsWith(matrix.name, 'android')
+        if: ${{ !startsWith(matrix.name, 'android') }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: dry-run-${{ matrix.name }}

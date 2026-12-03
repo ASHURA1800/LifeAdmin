@@ -10,6 +10,7 @@ import {
   clickInDialog,
   clickText,
   close,
+  enableProTier,
   evaluate,
   resetApp,
   saveScreenshot,
@@ -115,6 +116,7 @@ const closeDialog = async () => {
 
 const results = {};
 await resetApp();
+await enableProTier();
 
 // 1. A plaintext imported PDF previews on the canvas.
 await clickText("Restore backup");

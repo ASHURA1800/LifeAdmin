@@ -4,7 +4,7 @@
    imported items disappeared after a reload (and sat on disk unencrypted until then). After
    unlocking, the same backup must import, stay encrypted at rest and survive a reload. */
 import fs from "node:fs/promises";
-import { clickInDialog, clickText, close, evaluate, resetApp, saveScreenshot, send, setFile, setValue, sleep, text, waitFor } from "./cdp.mjs";
+import { clickInDialog, clickText, close, enableProTier, evaluate, resetApp, saveScreenshot, send, setFile, setValue, sleep, text, waitFor } from "./cdp.mjs";
 
 const PASS = "locked import passphrase";
 const VAULT_TITLE = "Imported foreign licence";
@@ -86,6 +86,7 @@ const unlockVault = async () => {
 
 const results = {};
 await resetApp();
+await enableProTier();
 await clickText("Add example data");
 await sleep(400);
 await clickText("Add examples");

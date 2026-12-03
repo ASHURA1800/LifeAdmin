@@ -133,6 +133,24 @@ export async function resetApp(origin = new URL(APP).origin) {
   }
 }
 
+/* Encryption is gated behind the Plan switch, which is a local licence toggle in this build (there
+   is no account or checkout). A harness that exercises encryption turns it on first. */
+export async function enableProTier() {
+  await send("Page.navigate", { url: `${new URL(APP).origin}/#/settings` });
+  await sleep(900);
+  const state = await evaluate(`(() => {
+    const sw = document.querySelector('[role="switch"][aria-label="Pro features"]');
+    if (!sw) return "missing";
+    if (sw.getAttribute("aria-checked") === "true") return "already";
+    sw.click();
+    return "clicked";
+  })()`);
+  if (state === "missing") throw new Error("the Pro features switch was not found on Settings");
+  if (!(await waitFor('document.body.innerText.includes("Pro active")', 5000))) {
+    throw new Error("the Pro features switch did not turn on");
+  }
+}
+
 export const saveScreenshot = async (path) => {
   const shot = await send("Page.captureScreenshot", { format: "png" });
   await fs.writeFile(path, Buffer.from(shot.data, "base64"));

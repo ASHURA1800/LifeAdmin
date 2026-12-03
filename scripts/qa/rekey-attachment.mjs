@@ -1,6 +1,6 @@
 /* End-to-end check of the attachment re-key path:
    upload a file → enable encryption → change passphrase → reload → unlock → open the file. */
-import { clickCard, clickText, close, evaluate, resetApp, saveScreenshot, send, setFile, setValue, sleep, text } from "./cdp.mjs";
+import { clickCard, clickText, close, enableProTier, evaluate, resetApp, saveScreenshot, send, setFile, setValue, sleep, text } from "./cdp.mjs";
 
 const RECEIPT = new URL("./fixtures/receipt.png", import.meta.url).pathname;
 const snapshotData = () =>
@@ -23,6 +23,7 @@ const TITLE = "Attachment rekey test";
 const results = {};
 
 await resetApp();
+await enableProTier();
 
 // Keep OCR out of the way; this test is about the stored file, not extraction.
 results.scanToggledOff = await evaluate(`(() => {

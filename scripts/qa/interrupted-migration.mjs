@@ -11,7 +11,7 @@
 
    The interruption is real: an IDBObjectStore.put hook aborts the migration at its first
    vault-row write, which is the moment the app is between "salt stored" and "rows re-encrypted". */
-import { clickCard, clickText, close, evaluate, resetApp, saveScreenshot, send, setFile, setValue, sleep, text, waitFor } from "./cdp.mjs";
+import { clickCard, clickText, close, enableProTier, evaluate, resetApp, saveScreenshot, send, setFile, setValue, sleep, text, waitFor } from "./cdp.mjs";
 
 const RECEIPT = new URL("./fixtures/receipt.png", import.meta.url).pathname;
 const PASS = "interrupted migration passphrase";
@@ -76,6 +76,7 @@ const failWritesTo = (store) =>
 async function scenario(failStore) {
   const results = { failStore };
   await resetApp();
+  await enableProTier();
 
   // Seed records, plus one attachment that the migration still has to encrypt.
   await clickText("Add example data");

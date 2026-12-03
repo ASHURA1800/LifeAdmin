@@ -1,6 +1,6 @@
 /* Focused check: enable encryption, re-key via changePassphrase, prove old passphrase fails
    and new passphrase recovers the same vault rows, without plaintext ever being written. */
-import { clickText, close, evaluate, resetApp, saveScreenshot, send, setValue, sleep, text } from "./cdp.mjs";
+import { clickText, close, enableProTier, evaluate, resetApp, saveScreenshot, send, setValue, sleep, text } from "./cdp.mjs";
 
 const vaultRows = () =>
   evaluate(`(async () => {
@@ -13,6 +13,7 @@ const OLD = "correct horse battery staple";
 const NEW = "a fresh rekey passphrase 42";
 
 await resetApp();
+await enableProTier();
 
 // Seed vault records so migration and re-keying have real data.
 await clickText("Add example data");
