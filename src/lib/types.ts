@@ -194,6 +194,8 @@ export interface Settings {
   ocrLanguage: string;
   autoScanOnUpload: boolean;
   encryptionEnabled: boolean;
+  /** Paid tier: Pro/Team/Enterprise users get zero-knowledge encryption + scheduled sync. */
+  paidTier: boolean;
   lockTimeoutMinutes: number;
   lastBackupAt: string | null;
 }

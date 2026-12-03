@@ -76,6 +76,7 @@ export interface Snapshot {
   settings: Settings;
   toasts: Toast[];
   encryptionEnabled: boolean;
+  paidTier: boolean;
   vaultUnlocked: boolean;
   /** Encryption was enabled but plaintext rows or attachments are still on disk. */
   migrationIncomplete: boolean;
@@ -96,6 +97,7 @@ const DEFAULT_SETTINGS: Settings = {
   ocrLanguage: "eng",
   autoScanOnUpload: true,
   encryptionEnabled: false,
+  paidTier: false,
   lockTimeoutMinutes: 15,
   lastBackupAt: null,
 };
@@ -154,6 +156,7 @@ class LifeAdminStore {
       settings: this.settings,
       toasts: [...this.toasts],
       encryptionEnabled: Boolean(this.security.salt),
+      paidTier: this.settings.paidTier,
       vaultUnlocked: Boolean(this.key),
       migrationIncomplete: this.migrationIncomplete,
       amountCandidates: findAmountCandidates(this.data),
@@ -725,6 +728,7 @@ class LifeAdminStore {
   }
 
   async enableEncryption(passphrase: string): Promise<void> {
+    if (!this.settings.paidTier) throw new Error("Zero-knowledge encryption requires a Pro subscription. Upgrade at Settings → Billing.");
     if (passphrase.length < 8) throw new Error("Use at least 8 characters.");
     const salt = newSalt();
     const key = await deriveKey(passphrase, salt);
@@ -928,6 +932,21 @@ class LifeAdminStore {
     this.settings = { ...this.settings, ...patch };
     await kvSet("settings", this.settings);
     this.emit();
+  }
+
+  /** Upgrade to paid tier (Pro/Team/Enterprise). Enables zero-knowledge encryption + scheduled sync. */
+  async upgradeToPaidTier(): Promise<void> {
+    await this.saveSettings({ paidTier: true });
+    this.toast("Paid tier unlocked. Zero-knowledge encryption and scheduled sync are now available.");
+  }
+
+  /** Downgrade to free tier. Disables encryption first if active. */
+  async downgradeToFreeTier(): Promise<void> {
+    if (this.key) {
+      throw new Error("Disable encryption before downgrading to free tier.");
+    }
+    await this.saveSettings({ paidTier: false });
+    this.toast("Downgraded to free tier.", "info");
   }
 
   /* --------------------------- Backup / restore -------------------------- */

@@ -13,6 +13,8 @@
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "bun scripts/build-desktop.mjs",
+    "tauri:android:dev": "tauri android dev",
+    "tauri:android:build": "tauri android build",
     "release:dry-run": "node scripts/release-dry-run.mjs"
   },
   "dependencies": {

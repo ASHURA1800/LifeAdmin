@@ -14,8 +14,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  NODE_VERSION: 22
-  RUST_VERSION: stable
   BUN_VERSION: 1.4.4
 
 jobs:
@@ -58,6 +56,13 @@ jobs:
               src-tauri/target/aarch64-apple-darwin/release/bundle/macos/*.app.tar.gz
               src-tauri/target/aarch64-apple-darwin/release/bundle/macos/*.app.tar.gz.sig
               src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
+          - name: android-arm64
+            os: ubuntu-latest
+            target: aarch64-linux-android
+            bundleRoot: src-tauri/gen/android/app/build/outputs
+            artifacts: |
+              src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+              src-tauri/gen/android/app/build/outputs/bundle/**/*.aab
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -76,8 +81,30 @@ jobs:
         with:
           components: rust-src
 
+      - name: Set up JDK 17
+        if: startsWith(matrix.name, 'android')
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Android SDK
+        if: startsWith(matrix.name, 'android')
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+
+      - name: Install Android NDK
+        if: startsWith(matrix.name, 'android')
+        run: |
+          sdkmanager --install "ndk;30.0.16248370" "platforms;android-34" "build-tools;34.0.0"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
+          echo "NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> $GITHUB_ENV
+
+      - name: Initialize Android project
+        if: startsWith(matrix.name, 'android')
+        run: bun run tauri android init
+
       - name: Install Linux system dependencies
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && !startsWith(matrix.name, 'android')
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -106,7 +133,7 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Typecheck
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && !startsWith(matrix.name, 'android')
         run: bun run typecheck
 
       - name: Build frontend
@@ -124,8 +151,15 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
       - name: Build Tauri app (cross target)
-        if: matrix.target != ''
+        if: matrix.target != '' && !startsWith(matrix.name, 'android')
         run: bun run tauri:build --target ${{ matrix.target }}
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
+      - name: Build Tauri Android app
+        if: startsWith(matrix.name, 'android')
+        run: bun run tauri:android:build --target aarch64
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -241,7 +275,7 @@ jobs:
           minisign -Sm SHA256SUMS.txt -s ~/.minisign/minisign.key
 
       - name: Create release
-        uses: softprops/action-gh-release@c95fe1489396fe8a92396064d2ccf83d8c17a1b1
+        uses: softprops/action-gh-release@5b67e0445579dbbc73123f98adabbb4d44389730
         with:
           tag_name: ${{ github.ref_name }}
           name: LifeAdmin ${{ github.ref_name }}
@@ -256,6 +290,8 @@ jobs:
             release-assets/*.msi
             release-assets/*.dmg
             release-assets/*.app.tar.gz
+            release-assets/*.apk
+            release-assets/*.aab
             release-assets/*.sig
             release-assets/*.asc
             release-assets/*.minisig
@@ -336,6 +372,7 @@ jobs:
           test -n "$(ls *.exe 2>/dev/null)" || { echo "missing Windows installer"; exit 1; }
           test -n "$(ls *_x64.app.tar.gz 2>/dev/null)" || { echo "missing macOS x64 bundle"; exit 1; }
           test -n "$(ls *_aarch64.app.tar.gz 2>/dev/null)" || { echo "missing macOS arm64 bundle"; exit 1; }
+          test -n "$(ls *.apk 2>/dev/null)" || { echo "missing Android APK"; exit 1; }
           grep -q '"windows-x86_64"' latest.json
           grep -q '"darwin-x86_64"' latest.json
           grep -q '"darwin-aarch64"' latest.json
@@ -346,3 +383,13 @@ jobs:
           APPIMAGE=$(ls *.AppImage | head -1)
           chmod +x "$APPIMAGE"
           ./"$APPIMAGE" --version || true
+
+      - name: Verify Android APK integrity
+        run: |
+          cd release-assets
+          APK=$(ls *.apk | head -1)
+          echo "Verifying APK: $APK"
+          unzip -t "$APK" | tail -3
+          # Verify the APK contains the expected native library
+          unzip -l "$APK" | grep -q 'lib/arm64-v8a/liblifeadmin_lib.so' || { echo "missing native library in APK"; exit 1; }
+          echo "Android APK verified successfully"

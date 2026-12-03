@@ -1,7 +1,15 @@
 /**
- * Vault encryption: AES-GCM 256 with a PBKDF2-SHA256 key derived from the
- * user's passphrase. The derived key is held in memory only; the salt and a
- * verifier blob are stored locally. No key ever leaves the device.
+ * Zero-Knowledge Encryption (Local Only)
+ *
+ * This is the core paid-tier feature: LifeAdmin staff cannot read user data.
+ * The encryption key is derived from the user's passphrase + a random salt
+ * using PBKDF2-HMAC-SHA256 (600,000 iterations). The derived key is held in
+ * memory only; the salt and a verifier blob are stored locally. No key ever
+ * leaves the device.
+ *
+ * All encryption/decryption happens locally in the browser/Tauri runtime.
+ * Even if data is uploaded to Google Drive or Cloudflare R2, only the
+ * encrypted ciphertext is transmitted. LifeAdmin has no access to the key.
  *
  * The derivation cost is versioned. Vaults and backups written before it was
  * recorded used 210,000 iterations, so anything without explicit parameters is
