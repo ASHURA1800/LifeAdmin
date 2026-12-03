@@ -945,9 +945,7 @@ class LifeAdminStore {
 
   /** (Re)start the local backup-reminder timer. It never transfers data. */
   private applyReminderSchedule(): void {
-    this.reminderTimer.start(this.settings.backupReminderInterval, this.settings.paidTier, () =>
-      this.checkBackupReminder(),
-    );
+    this.reminderTimer.start(this.settings.backupReminderInterval, this.settings.paidTier, () => this.checkBackupReminder());
   }
 
   /** Whether the last exported backup is stale; overdue checks are audit-logged. */
@@ -968,7 +966,7 @@ class LifeAdminStore {
     );
   }
 
-  /** Upgrade to paid tier (Pro/Team/Enterprise). Enables zero-knowledge encryption + scheduled sync. */
+  /** Upgrade to paid tier (Pro/Team/Enterprise). Enables zero-knowledge encryption and backup reminders. */
   async upgradeToPaidTier(): Promise<void> {
     await this.saveSettings({ paidTier: true });
     getAuditLog().record("tier", "upgraded", { detail: "paid tier enabled" });

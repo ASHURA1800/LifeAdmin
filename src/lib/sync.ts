@@ -40,13 +40,10 @@ export interface TimerClock {
   clearInterval: (handle: unknown) => void;
 }
 
+// setInterval/clearInterval are globals in both the browser and the test runtime.
 const browserClock: TimerClock = {
-  setInterval: (callback, ms) =>
-    typeof window !== "undefined" ? window.setInterval(callback, ms) : (setInterval(callback, ms) as unknown),
-  clearInterval: (handle) => {
-    if (typeof window !== "undefined") window.clearInterval(handle as number);
-    else clearInterval(handle as ReturnType<typeof setInterval>);
-  },
+  setInterval: (callback, ms) => setInterval(callback, ms),
+  clearInterval: (handle) => clearInterval(handle as ReturnType<typeof setInterval>),
 };
 
 /**
