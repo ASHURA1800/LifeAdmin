@@ -176,6 +176,10 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
+      # Tauri's macOS updater archive naming differs by version: some builds already append the
+      # architecture, some produce an untagged LifeAdmin.app.tar.gz. Normalise to exactly one
+      # LifeAdmin_<arch>.app.tar.gz instead of renaming whatever glob order happens to hand us,
+      # which produced both _x64 and _x64_x64 (and the equivalents for aarch64).
       - name: Tag macOS updater artifact with its architecture
         if: runner.os == 'macOS'
         shell: bash
@@ -183,14 +187,18 @@ jobs:
           set -euo pipefail
           ARCH=$([ "${{ matrix.name }}" = "darwin-aarch64" ] && echo aarch64 || echo x64)
           cd "${{ matrix.bundleRoot }}/macos"
-          for artifact in *.app.tar.gz; do
-            [ -e "$artifact" ] || continue
-            base="${artifact%.app.tar.gz}"
-            if [ -f "$artifact.sig" ]; then
-              mv "$artifact.sig" "${base}_${ARCH}.app.tar.gz.sig"
+          TAGGED="LifeAdmin_${ARCH}.app.tar.gz"
+          # Archives tagged twice by earlier runs of this step.
+          rm -f "LifeAdmin_${ARCH}_${ARCH}.app.tar.gz" "LifeAdmin_${ARCH}_${ARCH}.app.tar.gz.sig"
+          # Only tag an untagged archive; leave an already-tagged one alone.
+          if [ ! -f "$TAGGED" ] && [ -f "LifeAdmin.app.tar.gz" ]; then
+            mv "LifeAdmin.app.tar.gz" "$TAGGED"
+            if [ -f "LifeAdmin.app.tar.gz.sig" ]; then
+              mv "LifeAdmin.app.tar.gz.sig" "$TAGGED.sig"
             fi
-            mv "$artifact" "${base}_${ARCH}.app.tar.gz"
-          done
+          fi
+          # An untagged copy would be published as a second download of the same app.
+          rm -f "LifeAdmin.app.tar.gz" "LifeAdmin.app.tar.gz.sig"
           ls -l
 
       - name: Upload bundles
