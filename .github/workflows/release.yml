@@ -88,9 +88,20 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      # Use the SDK the runner already ships. The previously pinned setup-android action rejects
+      # the preinstalled cmdline-tools revision, downloads an older one, and then its license
+      # acceptance exits 1 (sdkmanager failure), failing every Android leg.
       - name: Set up Android SDK
         if: startsWith(matrix.name, 'android')
-        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        shell: bash
+        run: |
+          if [ -z "${ANDROID_HOME:-}" ]; then
+            echo "::error::ANDROID_HOME is not set on this runner."
+            exit 1
+          fi
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
       - name: Install Android NDK
         if: startsWith(matrix.name, 'android')
