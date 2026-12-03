@@ -1,13 +1,14 @@
 /**
  * Multiple Sign Methods (Paid Tier Feature)
  *
- * Supports multiple authentication methods for device access:
- * - Password (free tier)
- * - PIN (free tier, 4-6 digits)
- * - Biometric (paid tier, WebAuthn/FIDO2)
- * - Passkey (paid tier, WebAuthn/FIDO2)
- * - QR code (paid tier, device linking)
+ * A registry of the auth methods the app can offer, plus the challenge/response
+ * plumbing around them. This module deliberately does NOT implement password or
+ * biometric verification itself: each method must be backed by a `verifier`
+ * callback supplied by the caller (e.g. comparing against the vault verifier, or
+ * a WebAuthn assertion). A method with no verifier fails closed.
  */
+
+import { randomId, randomToken } from "./random";
 
 export type AuthMethod = "password" | "pin" | "biometric" | "passkey" | "qr-code";
 
@@ -33,6 +34,14 @@ export interface AuthResult {
   timestamp: string;
   deviceId: string;
   error?: string;
+}
+
+/** Returns true only when `response` validly answers `challenge` for `method`. */
+export type AuthVerifier = (challenge: AuthChallenge, response: string) => Promise<boolean>;
+
+export interface AuthMethodManagerOptions {
+  verifiers?: Partial<Record<AuthMethod, AuthVerifier>>;
+  challengeTtlMs?: number;
 }
 
 const DEFAULT_AUTH_METHODS: AuthMethodConfig[] = [
@@ -78,41 +87,51 @@ const DEFAULT_AUTH_METHODS: AuthMethodConfig[] = [
   },
 ];
 
+const DEFAULT_CHALLENGE_TTL_MS = 60 * 1000;
+
 export class AuthMethodManager {
-  private methods: AuthMethodConfig[] = [...DEFAULT_AUTH_METHODS];
+  private methods: AuthMethodConfig[];
+  private verifiers: Partial<Record<AuthMethod, AuthVerifier>>;
+  private challengeTtlMs: number;
   private listeners = new Set<() => void>();
 
-  /** Get all auth methods. */
+  constructor(options: AuthMethodManagerOptions = {}) {
+    this.methods = DEFAULT_AUTH_METHODS.map((m) => ({ ...m }));
+    this.verifiers = options.verifiers ? { ...options.verifiers } : {};
+    this.challengeTtlMs = options.challengeTtlMs ?? DEFAULT_CHALLENGE_TTL_MS;
+  }
+
+  /** Attach or replace the verifier for a method. */
+  setVerifier(method: AuthMethod, verifier: AuthVerifier | null): void {
+    if (verifier) this.verifiers[method] = verifier;
+    else delete this.verifiers[method];
+    this.emit();
+  }
+
   getMethods(): AuthMethodConfig[] {
-    return [...this.methods];
+    return this.methods.map((m) => ({ ...m }));
   }
 
-  /** Get enabled methods. */
   getEnabledMethods(): AuthMethodConfig[] {
-    return this.methods.filter((m) => m.enabled);
+    return this.methods.filter((m) => m.enabled).map((m) => ({ ...m }));
   }
 
-  /** Get available methods based on paid tier. */
   getAvailableMethods(paidTier: boolean): AuthMethodConfig[] {
-    return this.methods.filter((m) => !m.paidTierOnly || paidTier);
+    return this.methods.filter((m) => !m.paidTierOnly || paidTier).map((m) => ({ ...m }));
   }
 
-  /** Enable/disable a method (paid tier required for paid methods). */
   setMethodEnabled(method: AuthMethod, enabled: boolean, paidTier: boolean): boolean {
     const config = this.methods.find((m) => m.method === method);
     if (!config) return false;
-
     if (config.paidTierOnly && !paidTier) {
       console.warn(`${config.displayName} requires a paid tier subscription.`);
       return false;
     }
-
     config.enabled = enabled;
     this.emit();
     return true;
   }
 
-  /** Check if a method is available. */
   isMethodAvailable(method: AuthMethod, paidTier: boolean): boolean {
     const config = this.methods.find((m) => m.method === method);
     if (!config) return false;
@@ -120,80 +139,53 @@ export class AuthMethodManager {
     return config.enabled;
   }
 
-  /** Generate a challenge for a given auth method. */
   async generateChallenge(method: AuthMethod): Promise<AuthChallenge | null> {
     const config = this.methods.find((m) => m.method === method);
     if (!config || !config.enabled) return null;
-
-    const nonce = generateNonce();
     const now = Date.now();
     return {
       method,
       timestamp: now,
-      nonce,
-      expiresAt: now + 60 * 1000, // 1 minute
+      nonce: randomToken(16),
+      expiresAt: now + this.challengeTtlMs,
     };
   }
 
-  /** Verify an auth challenge response. */
+  /**
+   * Verify a response against a challenge. Fails closed: a method with no
+   * configured verifier never succeeds, so this can never be used as a
+   * passthrough "any non-empty string authenticates" check.
+   */
   async verifyChallenge(challenge: AuthChallenge, response: string): Promise<AuthResult> {
-    const deviceId = generateDeviceId();
+    const deviceId = getOrCreateDeviceId();
     const now = new Date().toISOString();
+    const denied = (error: string): AuthResult => ({
+      method: challenge.method,
+      success: false,
+      timestamp: now,
+      deviceId,
+      error,
+    });
 
-    // Check expiry
-    if (Date.now() > challenge.expiresAt) {
-      return {
-        method: challenge.method,
-        success: false,
-        timestamp: now,
-        deviceId,
-        error: "Challenge expired",
-      };
+    if (Date.now() > challenge.expiresAt) return denied("Challenge expired");
+
+    const verifier = this.verifiers[challenge.method];
+    if (!verifier) return denied(`No verifier configured for ${challenge.method}`);
+
+    if (typeof response !== "string" || response.length === 0) {
+      return denied("Empty response");
     }
 
-    // Method-specific verification
-    switch (challenge.method) {
-      case "password":
-      case "pin":
-        // In production, verify against stored hash
-        return {
-          method: challenge.method,
-          success: response.length > 0,
-          timestamp: now,
-          deviceId,
-        };
-
-      case "biometric":
-      case "passkey":
-        // In production, verify WebAuthn assertion
-        return {
-          method: challenge.method,
-          success: response.length > 0,
-          timestamp: now,
-          deviceId,
-        };
-
-      case "qr-code":
-        // In production, verify QR token
-        return {
-          method: challenge.method,
-          success: response.length > 0,
-          timestamp: now,
-          deviceId,
-        };
-
-      default:
-        return {
-          method: challenge.method,
-          success: false,
-          timestamp: now,
-          deviceId,
-          error: "Unsupported method",
-        };
+    try {
+      const ok = await verifier(challenge, response);
+      return ok
+        ? { method: challenge.method, success: true, timestamp: now, deviceId }
+        : denied("Invalid credentials");
+    } catch {
+      return denied("Verification failed");
     }
   }
 
-  /** Get required methods for a given security level. */
   getRequiredMethods(securityLevel: "low" | "medium" | "high"): AuthMethod[] {
     switch (securityLevel) {
       case "low":
@@ -207,7 +199,6 @@ export class AuthMethodManager {
     }
   }
 
-  /** Subscribe to auth method changes. */
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -218,33 +209,18 @@ export class AuthMethodManager {
   }
 }
 
-function generateNonce(): string {
-  const bytes = new Uint8Array(16);
-  crypto.getRandomValues(bytes);
-  return Array.from(bytes)
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
-
-function generateDeviceId(): string {
-  let id = localStorage.getItem("lifeadmin-device-id");
-  if (!id) {
-    id = Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
-    localStorage.setItem("lifeadmin-device-id", id);
+function getOrCreateDeviceId(): string {
+  const key = "lifeadmin-device-id";
+  try {
+    if (typeof localStorage !== "undefined") {
+      const existing = localStorage.getItem(key);
+      if (existing) return existing;
+      const id = randomId(16);
+      localStorage.setItem(key, id);
+      return id;
+    }
+  } catch {
+    // fall through to an ephemeral id
   }
-  return id;
-}
-
-/** Singleton auth method manager instance. */
-let _authMethodManager: AuthMethodManager | null = null;
-
-export function getAuthMethodManager(): AuthMethodManager {
-  if (!_authMethodManager) {
-    _authMethodManager = new AuthMethodManager();
-  }
-  return _authMethodManager;
-}
-
-export function resetAuthMethodManager(): void {
-  _authMethodManager = null;
+  return randomId(16);
 }

@@ -40,6 +40,7 @@ import {
   type BackupPayload,
 } from "./archive";
 import { addDays, nextOccurrenceAfter, stepDate, uid } from "./format";
+import { getAuditLog } from "./audit-log";
 import { amountCandidateKey, findAmountCandidates, type AmountCandidate, type AmountCorrection } from "./amounts";
 import { buildDemoData } from "./demo";
 import { isAllowedUpload, MAX_UPLOAD_BYTES } from "./files";
@@ -786,6 +787,7 @@ class LifeAdminStore {
       throw error;
     }
 
+    getAuditLog().record("encryption", "enabled");
     this.toast("Vault encryption is on. Keep your passphrase safe — it cannot be recovered.");
     this.emit();
   }
@@ -857,6 +859,7 @@ class LifeAdminStore {
     this.migrationIncomplete = false;
     await kvSet("security", this.security);
     await this.saveSettings({ encryptionEnabled: false });
+    getAuditLog().record("encryption", "disabled");
     this.toast("Encryption removed. Files on this device are no longer encrypted at rest.");
     this.emit();
   }
@@ -943,15 +946,19 @@ class LifeAdminStore {
   /** Upgrade to paid tier (Pro/Team/Enterprise). Enables zero-knowledge encryption + scheduled sync. */
   async upgradeToPaidTier(): Promise<void> {
     await this.saveSettings({ paidTier: true });
+    getAuditLog().record("tier", "upgraded", { detail: "paid tier enabled" });
     this.toast("Paid tier unlocked. Zero-knowledge encryption and scheduled sync are now available.");
   }
 
   /** Downgrade to free tier. Disables encryption first if active. */
   async downgradeToFreeTier(): Promise<void> {
-    if (this.key) {
+    // Check persisted encryption state, not the in-memory key: after a reload the
+    // vault is still encrypted on disk even though `key` is null until unlock.
+    if (this.security.salt) {
       throw new Error("Disable encryption before downgrading to free tier.");
     }
     await this.saveSettings({ paidTier: false });
+    getAuditLog().record("tier", "downgraded", { detail: "free tier enabled" });
     this.toast("Downgraded to free tier.", "info");
   }
 

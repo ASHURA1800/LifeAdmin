@@ -5,8 +5,10 @@
  * Queues sync operations if offline; reconciles on reconnect.
  *
  * Free tier: manual sync trigger; last successful sync timestamp stored locally.
- * Paid tier: background Tauri timer; offline queue; reconcile on reconnect.
+ * Paid tier: background timer; offline queue; reconcile on reconnect.
  */
+
+import { randomId } from "./random";
 
 export type SyncInterval = "manual" | "15min" | "1hr" | "1day";
 export type SyncStatus = "idle" | "syncing" | "error" | "offline";
@@ -43,9 +45,12 @@ export class SyncManager {
   private queue: SyncQueueItem[] = [];
   private timerId: number | null = null;
   private status: SyncStatus = "idle";
-  private online: boolean = navigator.onLine;
+  private online: boolean = typeof navigator === "undefined" ? true : navigator.onLine !== false;
   private listeners = new Set<() => void>();
   private syncHandler: ((item: SyncQueueItem) => Promise<void>) | null = null;
+  private onOnline = (): void => this.handleOnline();
+  private onOffline = (): void => this.handleOffline();
+  private attached = false;
 
   constructor(config: Partial<SyncConfig> = {}) {
     this.config = {
@@ -56,18 +61,28 @@ export class SyncManager {
       deviceName: config.deviceName ?? "Unknown Device",
       deviceId: config.deviceId ?? generateDeviceId(),
     };
-
-    // Listen for online/offline events
-    window.addEventListener("online", () => this.handleOnline());
-    window.addEventListener("offline", () => this.handleOffline());
+    if (typeof window !== "undefined") {
+      window.addEventListener("online", this.onOnline);
+      window.addEventListener("offline", this.onOffline);
+      this.attached = true;
+    }
   }
 
-  /** Set the handler that processes individual sync queue items. */
+  /** Remove listeners and stop the timer. Call before discarding. */
+  dispose(): void {
+    this.stopScheduledSync();
+    if (this.attached && typeof window !== "undefined") {
+      window.removeEventListener("online", this.onOnline);
+      window.removeEventListener("offline", this.onOffline);
+      this.attached = false;
+    }
+    this.listeners.clear();
+  }
+
   setSyncHandler(handler: (item: SyncQueueItem) => Promise<void>): void {
     this.syncHandler = handler;
   }
 
-  /** Start scheduled sync at the configured interval. Paid tier only. */
   startScheduledSync(paidTier: boolean): void {
     if (!paidTier) {
       console.warn("Scheduled sync requires a paid tier subscription.");
@@ -77,10 +92,9 @@ export class SyncManager {
     this.stopScheduledSync();
     const intervalMs = SYNC_INTERVALS[this.config.interval];
     if (intervalMs <= 0) return;
-    this.timerId = window.setInterval(() => this.triggerSync(), intervalMs);
+    this.timerId = window.setInterval(() => void this.triggerSync(), intervalMs);
   }
 
-  /** Stop scheduled sync. */
   stopScheduledSync(): void {
     if (this.timerId !== null) {
       clearInterval(this.timerId);
@@ -88,10 +102,8 @@ export class SyncManager {
     }
   }
 
-  /** Manually trigger a sync (works for all tiers). */
   async triggerSync(): Promise<void> {
     if (this.status === "syncing") return;
-
     if (!this.online) {
       this.status = "offline";
       this.emit();
@@ -102,22 +114,20 @@ export class SyncManager {
     this.emit();
 
     try {
-      // Process queued items
+      // Snapshot the queue so items added during the run are handled next time.
       const itemsToProcess = [...this.queue];
       for (const item of itemsToProcess) {
         if (!this.syncHandler) break;
         try {
           await this.syncHandler(item);
           this.queue = this.queue.filter((q) => q.id !== item.id);
-        } catch (error) {
+        } catch {
           item.retries++;
           if (item.retries >= MAX_RETRIES) {
             this.queue = this.queue.filter((q) => q.id !== item.id);
-            console.error(`Sync item ${item.id} failed after ${MAX_RETRIES} retries.`);
           }
         }
       }
-
       this.config.lastSyncAt = new Date().toISOString();
       this.config.lastError = null;
       this.config.queuedChanges = this.queue.length;
@@ -130,25 +140,18 @@ export class SyncManager {
     this.emit();
   }
 
-  /** Add an item to the sync queue. */
   enqueue(item: Omit<SyncQueueItem, "id" | "timestamp" | "retries">): void {
-    const queueItem: SyncQueueItem = {
+    this.queue.push({
       ...item,
-      id: generateId(),
+      id: randomId(12),
       timestamp: new Date().toISOString(),
       retries: 0,
-    };
-    this.queue.push(queueItem);
+    });
     this.config.queuedChanges = this.queue.length;
     this.emit();
-
-    // If online, try to sync immediately
-    if (this.online) {
-      void this.triggerSync();
-    }
+    if (this.online) void this.triggerSync();
   }
 
-  /** Set the sync interval. */
   setInterval(interval: SyncInterval, paidTier: boolean): void {
     if (interval !== "manual" && !paidTier) {
       console.warn("Scheduled sync requires a paid tier subscription.");
@@ -159,27 +162,22 @@ export class SyncManager {
     this.emit();
   }
 
-  /** Get the current sync config. */
   getConfig(): SyncConfig {
     return { ...this.config };
   }
 
-  /** Get the current sync status. */
   getStatus(): SyncStatus {
     return this.status;
   }
 
-  /** Get the sync queue. */
   getQueue(): SyncQueueItem[] {
     return [...this.queue];
   }
 
-  /** Check if online. */
   isOnline(): boolean {
     return this.online;
   }
 
-  /** Subscribe to sync state changes. */
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -189,10 +187,7 @@ export class SyncManager {
     this.online = true;
     this.status = "idle";
     this.emit();
-    // Reconcile queued changes
-    if (this.queue.length > 0) {
-      void this.triggerSync();
-    }
+    if (this.queue.length > 0) void this.triggerSync();
   }
 
   private handleOffline(): void {
@@ -207,28 +202,29 @@ export class SyncManager {
 }
 
 function generateDeviceId(): string {
-  let id = localStorage.getItem("lifeadmin-device-id");
-  if (!id) {
-    id = generateId();
-    localStorage.setItem("lifeadmin-device-id", id);
+  const key = "lifeadmin-device-id";
+  try {
+    if (typeof localStorage !== "undefined") {
+      const existing = localStorage.getItem(key);
+      if (existing) return existing;
+      const id = randomId(16);
+      localStorage.setItem(key, id);
+      return id;
+    }
+  } catch {
+    // fall through
   }
-  return id;
+  return randomId(16);
 }
 
-function generateId(): string {
-  return Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
-}
-
-/** Singleton sync manager instance. */
 let _syncManager: SyncManager | null = null;
 
 export function getSyncManager(): SyncManager {
-  if (!_syncManager) {
-    _syncManager = new SyncManager();
-  }
+  if (!_syncManager) _syncManager = new SyncManager();
   return _syncManager;
 }
 
 export function resetSyncManager(): void {
+  _syncManager?.dispose();
   _syncManager = null;
 }
