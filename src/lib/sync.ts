@@ -34,3 +34,48 @@ export function backupOverdue(lastBackupAt: string | null, interval: ReminderInt
   if (Number.isNaN(last)) return true;
   return now - last >= period;
 }
+
+export interface TimerClock {
+  setInterval: (callback: () => void, ms: number) => unknown;
+  clearInterval: (handle: unknown) => void;
+}
+
+const browserClock: TimerClock = {
+  setInterval: (callback, ms) =>
+    typeof window !== "undefined" ? window.setInterval(callback, ms) : (setInterval(callback, ms) as unknown),
+  clearInterval: (handle) => {
+    if (typeof window !== "undefined") window.clearInterval(handle as number);
+    else clearInterval(handle as ReturnType<typeof setInterval>);
+  },
+};
+
+/**
+ * The timer the store owns for backup reminders. Split out from the store so the
+ * start/stop/tick behaviour can be tested with an injected clock. It only ever
+ * runs a local callback; nothing is uploaded.
+ */
+export class ReminderTimer {
+  private handle: unknown = null;
+
+  constructor(private readonly clock: TimerClock = browserClock) {}
+
+  /** Arm the timer when the schedule is active. Returns whether it is running. */
+  start(interval: ReminderInterval, paidTier: boolean, onTick: () => void): boolean {
+    this.stop();
+    const delay = reminderDelayMs(interval, paidTier);
+    if (delay === null) return false;
+    this.handle = this.clock.setInterval(onTick, delay);
+    return true;
+  }
+
+  stop(): void {
+    if (this.handle !== null) {
+      this.clock.clearInterval(this.handle);
+      this.handle = null;
+    }
+  }
+
+  isRunning(): boolean {
+    return this.handle !== null;
+  }
+}

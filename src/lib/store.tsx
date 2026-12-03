@@ -41,7 +41,7 @@ import {
 } from "./archive";
 import { addDays, nextOccurrenceAfter, stepDate, uid } from "./format";
 import { getAuditLog } from "./audit-log";
-import { reminderDelayMs, backupOverdue } from "./sync";
+import { backupOverdue, ReminderTimer } from "./sync";
 import { amountCandidateKey, findAmountCandidates, type AmountCandidate, type AmountCorrection } from "./amounts";
 import { buildDemoData } from "./demo";
 import { isAllowedUpload, MAX_UPLOAD_BYTES } from "./files";
@@ -138,7 +138,7 @@ class LifeAdminStore {
   private ready = false;
   private loadError: string | null = null;
   private storage = { usage: 0, quota: 0 };
-  private reminderTimer: number | null = null;
+  private reminderTimer = new ReminderTimer();
   private listeners = new Set<() => void>();
   private snapshot: Snapshot;
 
@@ -945,13 +945,9 @@ class LifeAdminStore {
 
   /** (Re)start the local backup-reminder timer. It never transfers data. */
   private applyReminderSchedule(): void {
-    if (this.reminderTimer !== null) {
-      clearInterval(this.reminderTimer);
-      this.reminderTimer = null;
-    }
-    const delay = reminderDelayMs(this.settings.backupReminderInterval, this.settings.paidTier);
-    if (delay === null || typeof window === "undefined") return;
-    this.reminderTimer = window.setInterval(() => this.checkBackupReminder(), delay);
+    this.reminderTimer.start(this.settings.backupReminderInterval, this.settings.paidTier, () =>
+      this.checkBackupReminder(),
+    );
   }
 
   /** Whether the last exported backup is stale; overdue checks are audit-logged. */

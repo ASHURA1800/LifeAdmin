@@ -61,6 +61,18 @@ describe("auth methods fail closed", () => {
     expect(called).toBe(false);
   });
 
+  test("all sign-in methods are free", () => {
+    const methods = new AuthMethodManager().getMethods();
+    expect(methods.length).toBeGreaterThan(0);
+    expect(methods.every((method) => method.paidTierOnly === false)).toBe(true);
+  });
+
+  test("a previously paid method can be enabled without a subscription", () => {
+    const manager = new AuthMethodManager();
+    expect(manager.setMethodEnabled("biometric", true, false)).toBe(true);
+    expect(manager.isMethodAvailable("biometric", false)).toBe(true);
+  });
+
   test("expired challenge is rejected", async () => {
     const manager = new AuthMethodManager({
       challengeTtlMs: -1,
