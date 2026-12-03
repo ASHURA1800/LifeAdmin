@@ -38,10 +38,9 @@ import {
 import { AmountReviewDialog } from "../components/AmountReviewDialog";
 import {
   AuditLogSection,
-  AuthMethodsSection,
+  BackupReminderSection,
   DeviceLinkSection,
   PlanSection,
-  SyncSection,
 } from "../components/SettingsSections";
 import { CURRENCIES, formatBytes, humanDate } from "../lib/format";
 import { backupFileName, MAX_BACKUP_BYTES, parseBackupFile, type BackupEnvelope } from "../lib/archive";
@@ -326,9 +325,8 @@ export function Settings() {
         </Section>
 
         <PlanSection />
-        <SyncSection />
+        <BackupReminderSection />
         <DeviceLinkSection />
-        <AuthMethodsSection />
         <AuditLogSection />
 
         <Section title="Backup and data" description="You own the data; take it with you or remove it">

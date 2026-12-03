@@ -196,12 +196,8 @@ export interface Settings {
   encryptionEnabled: boolean;
   /** Paid tier: Pro/Team/Enterprise users get zero-knowledge encryption + scheduled sync. */
   paidTier: boolean;
-  /** Scheduled sync interval (paid tier only). */
-  syncInterval: "manual" | "15min" | "1hr" | "1day";
-  /** Last successful sync timestamp. */
-  lastSyncAt: string | null;
-  /** Auth method ids the user has enabled (see auth-methods.ts). */
-  enabledAuthMethods: string[];
+  /** Backup-reminder interval (paid tier only). No data is transferred. */
+  backupReminderInterval: "manual" | "15min" | "1hr" | "1day";
   lockTimeoutMinutes: number;
   lastBackupAt: string | null;
 }

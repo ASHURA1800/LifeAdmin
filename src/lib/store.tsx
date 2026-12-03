@@ -41,6 +41,7 @@ import {
 } from "./archive";
 import { addDays, nextOccurrenceAfter, stepDate, uid } from "./format";
 import { getAuditLog } from "./audit-log";
+import { reminderDelayMs, backupOverdue } from "./sync";
 import { amountCandidateKey, findAmountCandidates, type AmountCandidate, type AmountCorrection } from "./amounts";
 import { buildDemoData } from "./demo";
 import { isAllowedUpload, MAX_UPLOAD_BYTES } from "./files";
@@ -78,8 +79,6 @@ export interface Snapshot {
   toasts: Toast[];
   encryptionEnabled: boolean;
   paidTier: boolean;
-  syncInterval: "manual" | "15min" | "1hr" | "1day";
-  lastSyncAt: string | null;
   vaultUnlocked: boolean;
   /** Encryption was enabled but plaintext rows or attachments are still on disk. */
   migrationIncomplete: boolean;
@@ -101,9 +100,7 @@ const DEFAULT_SETTINGS: Settings = {
   autoScanOnUpload: true,
   encryptionEnabled: false,
   paidTier: false,
-  syncInterval: "manual",
-  lastSyncAt: null,
-  enabledAuthMethods: ["password", "pin"],
+  backupReminderInterval: "manual",
   lockTimeoutMinutes: 15,
   lastBackupAt: null,
 };
@@ -141,7 +138,7 @@ class LifeAdminStore {
   private ready = false;
   private loadError: string | null = null;
   private storage = { usage: 0, quota: 0 };
-  private syncTimer: number | null = null;
+  private reminderTimer: number | null = null;
   private listeners = new Set<() => void>();
   private snapshot: Snapshot;
 
@@ -164,8 +161,6 @@ class LifeAdminStore {
       toasts: [...this.toasts],
       encryptionEnabled: Boolean(this.security.salt),
       paidTier: this.settings.paidTier,
-      syncInterval: this.settings.syncInterval ?? "manual",
-      lastSyncAt: this.settings.lastSyncAt ?? null,
       vaultUnlocked: Boolean(this.key),
       migrationIncomplete: this.migrationIncomplete,
       amountCandidates: findAmountCandidates(this.data),
@@ -220,7 +215,7 @@ class LifeAdminStore {
           storedVault.some((row) => !row.encrypted && row.item) ||
           documents.some((doc) => doc.blobId && !doc.encrypted));
       this.storage = await storageEstimate();
-      this.applySyncSchedule();
+      this.applyReminderSchedule();
       this.ready = true;
     } catch (error) {
       this.loadError =
@@ -941,37 +936,47 @@ class LifeAdminStore {
   /* ------------------------------- Settings ----------------------------- */
 
   async saveSettings(patch: Partial<Settings>): Promise<void> {
-    const scheduleChanged = "syncInterval" in patch || "paidTier" in patch;
+    const scheduleChanged = "backupReminderInterval" in patch || "paidTier" in patch;
     this.settings = { ...this.settings, ...patch };
     await kvSet("settings", this.settings);
-    if (scheduleChanged) this.applySyncSchedule();
+    if (scheduleChanged) this.applyReminderSchedule();
     this.emit();
   }
 
-  /** (Re)start the local sync timer from the persisted schedule. No backend involved. */
-  private applySyncSchedule(): void {
-    if (this.syncTimer !== null) {
-      clearInterval(this.syncTimer);
-      this.syncTimer = null;
+  /** (Re)start the local backup-reminder timer. It never transfers data. */
+  private applyReminderSchedule(): void {
+    if (this.reminderTimer !== null) {
+      clearInterval(this.reminderTimer);
+      this.reminderTimer = null;
     }
-    if (!this.settings.paidTier || this.settings.syncInterval === "manual") return;
-    if (typeof window === "undefined") return;
-    const minutes = this.settings.syncInterval === "15min" ? 15 : this.settings.syncInterval === "1hr" ? 60 : 24 * 60;
-    this.syncTimer = window.setInterval(() => void this.runSyncNow(true), minutes * 60 * 1000);
+    const delay = reminderDelayMs(this.settings.backupReminderInterval, this.settings.paidTier);
+    if (delay === null || typeof window === "undefined") return;
+    this.reminderTimer = window.setInterval(() => this.checkBackupReminder(), delay);
   }
 
-  /** Record a sync run. Local-only: no data leaves the device. */
-  async runSyncNow(silent = false): Promise<void> {
-    await this.saveSettings({ lastSyncAt: new Date().toISOString() });
-    getAuditLog().record("sync", "run", { detail: this.settings.syncInterval });
-    if (!silent) this.toast("Sync pass recorded.", "success");
+  /** Whether the last exported backup is stale; overdue checks are audit-logged. */
+  checkBackupReminder(): boolean {
+    const due = backupOverdue(this.settings.lastBackupAt, this.settings.backupReminderInterval, Date.now());
+    if (due) {
+      getAuditLog().record("settings", "backup-overdue", { detail: this.settings.backupReminderInterval });
+    }
+    return due;
+  }
+
+  /** Manual "check now" from Settings. */
+  checkBackupNow(): void {
+    const due = this.checkBackupReminder();
+    this.toast(
+      due ? "Your last backup is overdue. Export an encrypted backup." : "Your latest backup is recent enough.",
+      due ? "info" : "success",
+    );
   }
 
   /** Upgrade to paid tier (Pro/Team/Enterprise). Enables zero-knowledge encryption + scheduled sync. */
   async upgradeToPaidTier(): Promise<void> {
     await this.saveSettings({ paidTier: true });
     getAuditLog().record("tier", "upgraded", { detail: "paid tier enabled" });
-    this.toast("Paid tier unlocked. Zero-knowledge encryption and scheduled sync are now available.");
+    this.toast("Paid tier unlocked. Zero-knowledge encryption and backup reminders are now available.");
   }
 
   /** Downgrade to free tier. Disables encryption first if active. */

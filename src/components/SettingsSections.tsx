@@ -1,12 +1,11 @@
-import { Copy, Crown, Download, Fingerprint, Link2, QrCode, RefreshCw, ScrollText, Smartphone, Trash2 } from "lucide-react";
+import { Copy, Crown, Download, Link2, QrCode, RefreshCw, ScrollText, Smartphone, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { AUTH_METHODS } from "../lib/auth-methods";
 import { getAuditLog } from "../lib/audit-log";
 import { getDeviceLinkManager } from "../lib/device-link";
 import { downloadBlob } from "../lib/files";
 import { humanDate } from "../lib/format";
 import { store, useLifeAdmin } from "../lib/store";
-import type { SyncInterval } from "../lib/sync";
+import type { ReminderInterval } from "../lib/sync";
 import { Badge, Button, ConfirmDialog, Field, Input, Section, Segmented, Switch, Textarea } from "./ui";
 
 function reportError(error: unknown): void {
@@ -18,7 +17,7 @@ function reportError(error: unknown): void {
 export function PlanSection() {
   const state = useLifeAdmin();
   return (
-    <Section title="Plan" description="Unlock encryption, sync scheduling and extra sign-in methods">
+    <Section title="Plan" description="Unlock encryption and backup reminders">
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="flex items-center gap-2 text-sm font-medium">
@@ -45,36 +44,38 @@ export function PlanSection() {
   );
 }
 
-/* ------------------------------- Sync ----------------------------------- */
+/* -------------------------- Backup reminders ---------------------------- */
 
-const INTERVAL_OPTIONS: Array<{ value: SyncInterval; label: string }> = [
+const INTERVAL_OPTIONS: Array<{ value: ReminderInterval; label: string }> = [
   { value: "manual", label: "Manual" },
   { value: "15min", label: "15 min" },
   { value: "1hr", label: "Hourly" },
   { value: "1day", label: "Daily" },
 ];
 
-export function SyncSection() {
+export function BackupReminderSection() {
   const state = useLifeAdmin();
+  const lastBackup = state.settings.lastBackupAt;
+
   return (
-    <Section title="Sync schedule" description="How often a local sync pass runs while the app is open">
+    <Section title="Backup reminders" description="A local nudge when your last exported backup is stale">
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <p className="flex items-center gap-2 text-sm font-medium">
-              <RefreshCw className="size-4 text-muted" /> Automatic sync
+              <RefreshCw className="size-4 text-muted" /> Reminder schedule
             </p>
             <p className="mt-0.5 text-xs leading-5 text-faint">
               {state.paidTier
-                ? "Runs on this device only; nothing is uploaded without a backup you create."
-                : "Scheduled sync is a Pro feature. Switch it on in the Plan section above."}
+                ? "Checks this device periodically and warns you to export a backup. It never uploads anything."
+                : "Scheduled reminders are a Pro feature. Switch it on in the Plan section above."}
             </p>
           </div>
           {state.paidTier ? (
-            <Segmented<SyncInterval>
-              label="Sync interval"
-              value={state.settings.syncInterval}
-              onChange={(value) => void store.saveSettings({ syncInterval: value }).catch(reportError)}
+            <Segmented<ReminderInterval>
+              label="Reminder interval"
+              value={state.settings.backupReminderInterval}
+              onChange={(value) => void store.saveSettings({ backupReminderInterval: value }).catch(reportError)}
               options={INTERVAL_OPTIONS}
             />
           ) : (
@@ -83,10 +84,10 @@ export function SyncSection() {
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
           <p className="text-xs text-faint">
-            Last sync: {state.lastSyncAt ? humanDate(state.lastSyncAt, true) : "never"}
+            Last backup: {lastBackup ? humanDate(lastBackup, true) : "never"}
           </p>
-          <Button size="sm" onClick={() => void store.runSyncNow().catch(reportError)}>
-            <RefreshCw className="size-3.5" /> Sync now
+          <Button size="sm" onClick={() => store.checkBackupNow()}>
+            <RefreshCw className="size-3.5" /> Check now
           </Button>
         </div>
       </div>
@@ -234,66 +235,6 @@ export function DeviceLinkSection() {
           <p className="text-2xs text-faint">QR device linking is a Pro feature; enable it in the Plan section.</p>
         ) : null}
       </div>
-    </Section>
-  );
-}
-
-/* ---------------------------- Sign-in methods --------------------------- */
-
-export function AuthMethodsSection() {
-  const state = useLifeAdmin();
-  const enabled = new Set(state.settings.enabledAuthMethods);
-
-  const toggle = (id: string, paidOnly: boolean, next: boolean) => {
-    if (paidOnly && !state.paidTier) {
-      store.toast("That sign-in method requires Pro.", "error");
-      return;
-    }
-    const updated = new Set(enabled);
-    if (next) updated.add(id);
-    else updated.delete(id);
-    if (updated.size === 0) {
-      store.toast("Keep at least one sign-in method enabled.", "error");
-      return;
-    }
-    void store.saveSettings({ enabledAuthMethods: [...updated] }).catch(reportError);
-  };
-
-  return (
-    <Section title="Sign-in methods" description="Ways to unlock the vault">
-      <ul className="space-y-3">
-        {AUTH_METHODS.map((method) => {
-          const locked = method.paidTierOnly && !state.paidTier;
-          return (
-            <li key={method.method} className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <p className="flex items-center gap-2 text-sm font-medium">
-                  {method.method === "biometric" ? (
-                    <Fingerprint className="size-4 text-muted" />
-                  ) : method.method === "qr-code" ? (
-                    <QrCode className="size-4 text-muted" />
-                  ) : (
-                    <Crown className="size-4 text-muted" />
-                  )}
-                  {method.displayName}
-                  {method.paidTierOnly ? <Badge tone="neutral">Pro</Badge> : null}
-                </p>
-                <p className="mt-0.5 text-xs leading-5 text-faint">{method.description}</p>
-              </div>
-              <Switch
-                label={method.displayName}
-                checked={enabled.has(method.method)}
-                disabled={locked}
-                onChange={(value) => toggle(method.method, method.paidTierOnly, value)}
-              />
-            </li>
-          );
-        })}
-      </ul>
-      <p className="mt-3 text-2xs leading-5 text-faint">
-        Adding a method here records the intent. Verification still runs through the vault passphrase
-        until each method is wired to its native authenticator.
-      </p>
     </Section>
   );
 }
