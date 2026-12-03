@@ -44,7 +44,7 @@ export interface AuthMethodManagerOptions {
   challengeTtlMs?: number;
 }
 
-const DEFAULT_AUTH_METHODS: AuthMethodConfig[] = [
+export const AUTH_METHODS: AuthMethodConfig[] = [
   {
     method: "password",
     enabled: true,
@@ -96,7 +96,7 @@ export class AuthMethodManager {
   private listeners = new Set<() => void>();
 
   constructor(options: AuthMethodManagerOptions = {}) {
-    this.methods = DEFAULT_AUTH_METHODS.map((m) => ({ ...m }));
+    this.methods = AUTH_METHODS.map((m) => ({ ...m }));
     this.verifiers = options.verifiers ? { ...options.verifiers } : {};
     this.challengeTtlMs = options.challengeTtlMs ?? DEFAULT_CHALLENGE_TTL_MS;
   }

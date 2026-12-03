@@ -103,6 +103,7 @@ const DEFAULT_SETTINGS: Settings = {
   paidTier: false,
   syncInterval: "manual",
   lastSyncAt: null,
+  enabledAuthMethods: ["password", "pin"],
   lockTimeoutMinutes: 15,
   lastBackupAt: null,
 };
@@ -140,6 +141,7 @@ class LifeAdminStore {
   private ready = false;
   private loadError: string | null = null;
   private storage = { usage: 0, quota: 0 };
+  private syncTimer: number | null = null;
   private listeners = new Set<() => void>();
   private snapshot: Snapshot;
 
@@ -218,6 +220,7 @@ class LifeAdminStore {
           storedVault.some((row) => !row.encrypted && row.item) ||
           documents.some((doc) => doc.blobId && !doc.encrypted));
       this.storage = await storageEstimate();
+      this.applySyncSchedule();
       this.ready = true;
     } catch (error) {
       this.loadError =
@@ -938,9 +941,30 @@ class LifeAdminStore {
   /* ------------------------------- Settings ----------------------------- */
 
   async saveSettings(patch: Partial<Settings>): Promise<void> {
+    const scheduleChanged = "syncInterval" in patch || "paidTier" in patch;
     this.settings = { ...this.settings, ...patch };
     await kvSet("settings", this.settings);
+    if (scheduleChanged) this.applySyncSchedule();
     this.emit();
+  }
+
+  /** (Re)start the local sync timer from the persisted schedule. No backend involved. */
+  private applySyncSchedule(): void {
+    if (this.syncTimer !== null) {
+      clearInterval(this.syncTimer);
+      this.syncTimer = null;
+    }
+    if (!this.settings.paidTier || this.settings.syncInterval === "manual") return;
+    if (typeof window === "undefined") return;
+    const minutes = this.settings.syncInterval === "15min" ? 15 : this.settings.syncInterval === "1hr" ? 60 : 24 * 60;
+    this.syncTimer = window.setInterval(() => void this.runSyncNow(true), minutes * 60 * 1000);
+  }
+
+  /** Record a sync run. Local-only: no data leaves the device. */
+  async runSyncNow(silent = false): Promise<void> {
+    await this.saveSettings({ lastSyncAt: new Date().toISOString() });
+    getAuditLog().record("sync", "run", { detail: this.settings.syncInterval });
+    if (!silent) this.toast("Sync pass recorded.", "success");
   }
 
   /** Upgrade to paid tier (Pro/Team/Enterprise). Enables zero-knowledge encryption + scheduled sync. */

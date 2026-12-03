@@ -2,7 +2,6 @@ import {
   Bell,
   Calculator,
   Check,
-  CloudOff,
   Database,
   Download,
   HardDrive,
@@ -37,6 +36,13 @@ import {
   EnableEncryptionDialog,
 } from "../components/SecurityDialogs";
 import { AmountReviewDialog } from "../components/AmountReviewDialog";
+import {
+  AuditLogSection,
+  AuthMethodsSection,
+  DeviceLinkSection,
+  PlanSection,
+  SyncSection,
+} from "../components/SettingsSections";
 import { CURRENCIES, formatBytes, humanDate } from "../lib/format";
 import { backupFileName, MAX_BACKUP_BYTES, parseBackupFile, type BackupEnvelope } from "../lib/archive";
 import { downloadBlob, readTextFile } from "../lib/files";
@@ -97,8 +103,6 @@ export function Settings() {
   const amountCandidates = state.amountCandidates.filter(
     (candidate) => !state.dismissedAmounts.includes(candidate.key),
   );
-
-  const platform = detectPlatform();
 
   return (
     <div>
@@ -321,34 +325,11 @@ export function Settings() {
           </div>
         </Section>
 
-        <Section title="Devices and sync" description="How your data moves between devices">
-          <div className="space-y-3">
-            <div className="flex items-start justify-between gap-3 rounded-md border border-line bg-canvas px-3.5 py-3">
-              <div>
-                <p className="flex items-center gap-2 text-sm font-medium">
-                  <CloudOff className="size-4 text-muted" /> Cloud sync is not enabled
-                </p>
-                <p className="mt-0.5 text-xs leading-5 text-faint">
-                  This build is local-only by design. There is no account, no server and no background
-                  upload. Move data with an encrypted backup file.
-                </p>
-              </div>
-              <Badge tone="neutral">Local only</Badge>
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs text-faint">
-                Device: {platform} · {formatBytes(state.storage.usage)} stored
-              </p>
-              <Button size="sm" onClick={() => setExportOpen(true)}>
-                <Download className="size-3.5" /> Export for another device
-              </Button>
-            </div>
-            <p className="text-2xs leading-5 text-faint">
-              Encrypted multi-device sync with conflict resolution is planned but not part of this build.
-              Nothing is uploaded without you exporting it yourself.
-            </p>
-          </div>
-        </Section>
+        <PlanSection />
+        <SyncSection />
+        <DeviceLinkSection />
+        <AuthMethodsSection />
+        <AuditLogSection />
 
         <Section title="Backup and data" description="You own the data; take it with you or remove it">
           <div className="space-y-4">
@@ -716,14 +697,4 @@ function ImportDialog({ open, onClose }: { open: boolean; onClose: () => void })
       </div>
     </Modal>
   );
-}
-
-function detectPlatform(): string {
-  const ua = navigator.userAgent;
-  if (/android/i.test(ua)) return "Android";
-  if (/iphone|ipad|ipod/i.test(ua)) return "iOS";
-  if (/macintosh|mac os x/i.test(ua)) return "macOS";
-  if (/windows/i.test(ua)) return "Windows";
-  if (/linux/i.test(ua)) return "Linux";
-  return "Web";
 }

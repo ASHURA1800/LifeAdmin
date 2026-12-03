@@ -200,6 +200,8 @@ export interface Settings {
   syncInterval: "manual" | "15min" | "1hr" | "1day";
   /** Last successful sync timestamp. */
   lastSyncAt: string | null;
+  /** Auth method ids the user has enabled (see auth-methods.ts). */
+  enabledAuthMethods: string[];
   lockTimeoutMinutes: number;
   lastBackupAt: string | null;
 }
