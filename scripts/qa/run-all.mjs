@@ -199,7 +199,8 @@ process.on("SIGINT", () => void shutdown(130));
 process.on("SIGTERM", () => void shutdown(143));
 
 let fatal = "";
-if (!(await devToolsReady(CDP, browser ? 20_000 : 5_000))) {
+// A cold browser start on a CI runner can take over 30s before it prints its DevTools URL.
+if (!(await devToolsReady(CDP, browser ? 60_000 : 5_000))) {
   fatal = browser
     ? `Chromium did not expose DevTools on ${CDP}. See ${CHROMIUM_LOG}.\nSet CDP_PORT to a free port (for example CDP_PORT=9333), or set CDP to reuse a running browser.`
     : `No Chromium DevTools endpoint answered at ${CDP}. Check the CDP value, or unset it to let this runner start its own browser.`;

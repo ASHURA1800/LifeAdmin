@@ -110,10 +110,6 @@ jobs:
           echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
           echo "NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> $GITHUB_ENV
 
-      - name: Initialize Android project
-        if: startsWith(matrix.name, 'android')
-        run: bun run tauri android init
-
       - name: Install Linux system dependencies
         if: runner.os == 'Linux' && !startsWith(matrix.name, 'android')
         run: |
@@ -142,6 +138,11 @@ jobs:
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
+
+      # Needs @tauri-apps/cli from node_modules, so it runs after the install above.
+      - name: Initialize Android project
+        if: startsWith(matrix.name, 'android')
+        run: bun run tauri android init
 
       - name: Typecheck
         if: runner.os == 'Linux' && !startsWith(matrix.name, 'android')
