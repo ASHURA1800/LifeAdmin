@@ -47,6 +47,7 @@ import { backupFileName, MAX_BACKUP_BYTES, parseBackupFile, type BackupEnvelope 
 import { downloadBlob, readTextFile } from "../lib/files";
 import { notificationPermission, requestNotificationPermission, sendNotification } from "../lib/notify";
 import { store, useLifeAdmin } from "../lib/store";
+import { version as appVersion } from "../../package.json";
 
 export function Settings() {
   const state = useLifeAdmin();
@@ -358,7 +359,7 @@ export function Settings() {
           </div>
         </Section>
 
-        <Section title="About and privacy" description="Version 1.0.0">
+        <Section title="About and privacy" description={`Version ${appVersion}`}>
           <div className="space-y-3 text-xs leading-5 text-muted">
             <p className="flex gap-2">
               <Info className="mt-0.5 size-4 shrink-0 text-faint" />

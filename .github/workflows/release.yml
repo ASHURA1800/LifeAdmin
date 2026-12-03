@@ -286,6 +286,10 @@ jobs:
         run: |
           minisign -Sm SHA256SUMS.txt -s ~/.minisign/minisign.key
 
+      # body_path is a plain file: GitHub does not expand expressions in it, so substitute first.
+      - name: Fill in the release version in the notes
+        run: node scripts/fill-release-notes.mjs
+
       - name: Create release
         uses: softprops/action-gh-release@5b67e0445579dbbc73123f98adabbb4d44389730
         with:
