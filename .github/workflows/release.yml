@@ -294,19 +294,10 @@ jobs:
           body_path: RELEASE_NOTES.md
           draft: false
           prerelease: false
+          # Bundles keep the directory layout they were uploaded with (appimage/, deb/, nsis/,
+          # macos/), so a flat release-assets/*.ext glob matches none of them.
           files: |
-            release-assets/*.AppImage
-            release-assets/*.deb
-            release-assets/*.rpm
-            release-assets/*.exe
-            release-assets/*.msi
-            release-assets/*.dmg
-            release-assets/*.app.tar.gz
-            release-assets/*.apk
-            release-assets/*.aab
-            release-assets/*.sig
-            release-assets/*.asc
-            release-assets/*.minisig
+            release-assets/**
             latest.json
             SHA256SUMS.txt
             SHA256SUMS.txt.asc
