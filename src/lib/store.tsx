@@ -77,6 +77,8 @@ export interface Snapshot {
   toasts: Toast[];
   encryptionEnabled: boolean;
   paidTier: boolean;
+  syncInterval: "manual" | "15min" | "1hr" | "1day";
+  lastSyncAt: string | null;
   vaultUnlocked: boolean;
   /** Encryption was enabled but plaintext rows or attachments are still on disk. */
   migrationIncomplete: boolean;
@@ -98,6 +100,8 @@ const DEFAULT_SETTINGS: Settings = {
   autoScanOnUpload: true,
   encryptionEnabled: false,
   paidTier: false,
+  syncInterval: "manual",
+  lastSyncAt: null,
   lockTimeoutMinutes: 15,
   lastBackupAt: null,
 };
@@ -157,6 +161,8 @@ class LifeAdminStore {
       toasts: [...this.toasts],
       encryptionEnabled: Boolean(this.security.salt),
       paidTier: this.settings.paidTier,
+      syncInterval: this.settings.syncInterval ?? "manual",
+      lastSyncAt: this.settings.lastSyncAt ?? null,
       vaultUnlocked: Boolean(this.key),
       migrationIncomplete: this.migrationIncomplete,
       amountCandidates: findAmountCandidates(this.data),

@@ -196,6 +196,10 @@ export interface Settings {
   encryptionEnabled: boolean;
   /** Paid tier: Pro/Team/Enterprise users get zero-knowledge encryption + scheduled sync. */
   paidTier: boolean;
+  /** Scheduled sync interval (paid tier only). */
+  syncInterval: "manual" | "15min" | "1hr" | "1day";
+  /** Last successful sync timestamp. */
+  lastSyncAt: string | null;
   lockTimeoutMinutes: number;
   lastBackupAt: string | null;
 }
